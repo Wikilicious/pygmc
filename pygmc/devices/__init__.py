@@ -3,6 +3,7 @@ import logging
 from .auto_get_device import (
     auto_get_device_from_connection,
     auto_get_device_from_discovery_details,
+    get_device_class,
 )
 from .device import BaseDevice
 from .device_rfc1201 import DeviceRFC1201

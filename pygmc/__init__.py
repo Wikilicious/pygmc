@@ -7,7 +7,7 @@ readthedocs: https://pygmc.readthedocs.io/
 Thomaz - 2023
 """
 
-__version__ = "0.14.1"
+__version__ = "0.15.0"
 __author__ = "Thomaz"
 __license__ = "MIT"
 
@@ -30,6 +30,7 @@ from pygmc.devices import (
     GMC320PlusV5,
     GMC500Plus,
     GMC600Plus,
+    get_device_class,
 )
 from pygmc.devices import (
     auto_get_device_from_discovery_details as _auto_get_device_class,

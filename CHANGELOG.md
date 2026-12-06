@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-12-05)
+- Added `get_device_class(device)` to get a device class from a device version string.
+  - e.g. `get_device_class("GMC-600+Re 2.52")` returns `GMC600Plus`
+  - Model prefix alone also works e.g. `"GMC-600+"`. Returns None if no match.
+  - Available as `pygmc.get_device_class` (also `pygmc.devices.get_device_class`)
+
 ## 0.14.2 (2024-06-04)
 - [BUG] Fix GMC-800 history flash size #134 @anatoly-scherbakov 
 - Added Python 3.13 & 3.14 (pi) as supported version on PyPi

@@ -2,6 +2,8 @@ Devices
 =======
 
 
+.. autofunction:: pygmc.get_device_class
+
 .. autoclass:: pygmc.devices.GMC300
    :members:
    :undoc-members:
