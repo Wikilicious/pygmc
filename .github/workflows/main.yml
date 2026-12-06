@@ -14,7 +14,8 @@ jobs:
         # https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json
         python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         platform:
-        - ubuntu-latest
+        # ubuntu-latest (26.04) has no Python 3.8/3.9 builds
+        - ubuntu-24.04
     continue-on-error: ${{ matrix.python-version == '3.6' }}
 
     steps:
