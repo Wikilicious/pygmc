@@ -130,6 +130,23 @@ def _get_matched_class_from_version(version: str):
     logger.warning(f"Please open an issue {issues_url}")
 
 
+def get_device_class(version: str):
+    """
+    Get device class from a device version string.
+
+    Parameters
+    ----------
+    version: str
+        Device version string e.g. "GMC-600+Re 2.52"
+
+    Returns
+    -------
+    pygmc.devices.BaseDevice | None
+
+    """
+    return _get_matched_class_from_version(version)
+
+
 def auto_get_device_from_discovery_details(device_details):
     """
     Auto get device class from discovery DeviceDetails named tuple.
