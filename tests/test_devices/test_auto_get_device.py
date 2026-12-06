@@ -38,9 +38,7 @@ def test_non_matching_device():
 
 @pytest.mark.parametrize("version_example,device_class", parametrize_data)
 def test_get_device_class(version_example, device_class):
-    result_device_class = pygmc.devices.auto_get_device.get_device_class(
-        version_example
-    )
+    result_device_class = pygmc.devices.auto_get_device.get_device_class(version_example)
     assert result_device_class == device_class
 
 
@@ -64,3 +62,15 @@ def test_get_device_class_ignores_revision(version, device_class):
 def test_get_device_class_non_matching():
     result_device_class = pygmc.devices.auto_get_device.get_device_class("GMC-420")
     assert result_device_class is None
+
+
+def test_get_device_class_importable_from_devices():
+    from pygmc.devices import get_device_class
+
+    assert get_device_class is pygmc.devices.auto_get_device.get_device_class
+
+
+def test_get_device_class_importable_from_pygmc():
+    from pygmc import get_device_class
+
+    assert get_device_class is pygmc.devices.auto_get_device.get_device_class
