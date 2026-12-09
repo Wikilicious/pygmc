@@ -20,12 +20,67 @@ class RecordingConnection(MockConnection):
         self.events.append("reset_buffers")
 
 
+class HeartbeatOnConnection(MockConnection):
+    """MockConnection of a GMC left with heartbeat ON. CPS bytes pile up in the buffer."""
+
+    def __init__(self, cmd_response_map):
+        super().__init__(cmd_response_map)
+        self.heartbeat_on = True
+        # CPS=5 the GMC wrote unasked... before any cmd
+        self.buffer = b"\x00\x05"
+
+    def write(self, cmd, log=True):
+        super().write(cmd, log=log)
+        if self.heartbeat_on:
+            # Another CPS lands before the GMC gets to the cmd... HEARTBEAT0 too
+            self.buffer += b"\x00\x05"
+        if cmd == b"<HEARTBEAT0>>":
+            self.heartbeat_on = False
+        self.buffer += self._cmd_response_map.get(cmd, b"")
+
+    def reset_buffers(self):
+        self.buffer = b""
+
+    def read_until(self, expected=b"", size=None):
+        result, self.buffer = self.buffer[:size], self.buffer[size:]
+        return result
+
+
+@pytest.mark.parametrize(
+    "device_class",
+    [
+        pygmc.GMC300,
+        pygmc.GMC300S,
+        pygmc.GMC300EPlus,
+        pygmc.GMC320,
+        pygmc.GMC320S,
+        pygmc.GMC320Plus,
+        pygmc.GMC320PlusV5,
+        pygmc.GMC500,
+        pygmc.GMC500Plus,
+        pygmc.GMC600,
+        pygmc.GMC600Plus,
+        pygmc.GMC800,
+        pygmc.GMCSE,
+    ],
+    ids=lambda device_class: device_class.__name__,
+)
+def test_init_issues_no_command(monkeypatch, device_class):
+    """Test making a device doesn't write, wait or reset buffers."""
+    events = []
+    monkeypatch.setattr("pygmc.devices.device.time.sleep", events.append)
+    device_class(port=None, connection=RecordingConnection(events))
+    assert events == []
+
+
 def test_heartbeat_off_waits_before_reset(monkeypatch):
     """Test GMC gets time to handle HEARTBEAT0 before anything else. #130 #131"""
     events = []
     # Record the wait instead of actually sleeping
     monkeypatch.setattr("pygmc.devices.device.time.sleep", events.append)
-    pygmc.GMC300S(port=None, connection=RecordingConnection(events))
+    gc = pygmc.GMC300S(port=None, connection=RecordingConnection(events))
+    events.clear()
+    gc.heartbeat_off()
     assert events == [b"<HEARTBEAT0>>", 0.5, "reset_buffers"]
 
 
@@ -35,8 +90,19 @@ def test_heartbeat_off_wait_sleep(monkeypatch):
     monkeypatch.setattr("pygmc.devices.device.time.sleep", events.append)
     gc = pygmc.GMC300S(port=None, connection=RecordingConnection(events))
     events.clear()
-    gc._heartbeat_off(wait_sleep=0.1)
+    gc.heartbeat_off(wait_sleep=0.1)
     assert events == [b"<HEARTBEAT0>>", 0.1, "reset_buffers"]
+
+
+def test_heartbeat_off_fixes_replies():
+    """Test replies read right again after heartbeat_off. See docs troubleshooting."""
+    gc = pygmc.GMC300S(
+        port=None, connection=HeartbeatOnConnection({b"<GETCPM>>": b"\x00\x17"})
+    )
+    # Heartbeat ON: the CPS gets read as the CPM... a nonsensical value
+    assert gc.get_cpm() == 5
+    gc.heartbeat_off()
+    assert gc.get_cpm() == 23
 
 
 @pytest.mark.parametrize(

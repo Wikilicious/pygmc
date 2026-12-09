@@ -126,6 +126,7 @@ Supported Devices
    history
    cli
    examples
+   troubleshooting
    knownissues
 
 
