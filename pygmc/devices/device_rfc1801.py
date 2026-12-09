@@ -300,13 +300,13 @@ class DeviceRFC1801(BaseDevice):
         """Power OFF device."""
         cmd = b"<POWEROFF>>"
         self.connection.reset_buffers()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def power_on(self) -> None:
         """Power ON device."""
         cmd = b"<POWERON>>"
         self.connection.reset_buffers()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def heartbeat_live(self, count=60) -> Generator[int, None, None]:
         """
@@ -387,7 +387,7 @@ class DeviceRFC1801(BaseDevice):
             raise ValueError("key must be in (0, 1, 2, 3)")
 
         cmd = "<KEY{}>>".format(key_number).encode()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def set_datetime(self, datetime_=None) -> None:
         """
@@ -438,7 +438,7 @@ class DeviceRFC1801(BaseDevice):
 
         """
         cmd = b"<REBOOT>>"
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def set_wifi_on(self) -> None:
         """Set WiFi On"""

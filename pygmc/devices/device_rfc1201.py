@@ -310,13 +310,13 @@ class DeviceRFC1201(BaseDevice):
         """Power OFF device."""
         cmd = b"<POWEROFF>>"
         self.connection.reset_buffers()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def power_on(self) -> None:
         """Power ON device."""
         cmd = b"<POWERON>>"
         self.connection.reset_buffers()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def send_key(self, key_number) -> None:
         """
@@ -338,7 +338,7 @@ class DeviceRFC1201(BaseDevice):
             raise ValueError("key must be in (0, 1, 2, 3)")
 
         cmd = "<KEY{}>>".format(key_number).encode()
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
 
     def set_datetime(self, datetime_=None) -> None:
         """
@@ -388,4 +388,4 @@ class DeviceRFC1201(BaseDevice):
         Note: Different from power off-on as it changes display to default.
         """
         cmd = b"<REBOOT>>"
-        self.connection.write(cmd)
+        self._write_no_reply(cmd)
