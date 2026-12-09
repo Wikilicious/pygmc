@@ -120,6 +120,28 @@ class BaseDevice:
 
         logger.debug("Initialize BaseDevice")
 
+    def _write_no_reply(self, cmd: bytes, wait_sleep=0.5) -> None:
+        """
+        Write a command that has no reply, then wait for the GMC to finish it.
+
+        A GMC still busy with a command drops the next... and no reply means nothing
+        to wait for. e.g. <HEARTBEAT0>>, <KEY0>>, <POWEROFF>>, <POWERON>>, <REBOOT>>
+
+        wait_sleep is a heuristic, since the spec gives these commands no reply.
+        A success reply (like the 0xAA other commands get) would make this precise &
+        accountable... so instead it's a best guess from statistical timing tests.
+
+        Parameters
+        ----------
+        cmd: bytes
+            Command with no reply e.g. b"<KEY0>>"
+        wait_sleep: float | int, optional
+            Seconds to wait after the command, by default 0.5
+        """
+        self.connection.write(cmd)
+        # 0.5s measured with HEARTBEAT0 only (see _heartbeat_off). Other cmds untested.
+        time.sleep(wait_sleep)
+
     def _heartbeat_off(self, wait_sleep=0.5) -> None:
         """
         Turn heartbeat OFF.
@@ -135,12 +157,11 @@ class BaseDevice:
             Seconds to wait after HEARTBEAT0, by default 0.5
             Lower it for faster responding devices.
         """
-        self.connection.write(b"<HEARTBEAT0>>")
         # GMC-300SRe 1.14: cmd right after HEARTBEAT0 answered 6/100, 100ms later 98/100.
         # 1st cmd after opening the port took up to 287ms. Open, HEARTBEAT0, wait, then
         # <GETCFG>>: 0.2s missed 7/180, 0.3s & 0.5s 100/100 each. GMC-320S too #130 #131
+        self._write_no_reply(b"<HEARTBEAT0>>", wait_sleep=wait_sleep)
         # Reset AFTER the wait so heartbeat bytes that sneak in meanwhile get tossed too.
-        time.sleep(wait_sleep)
         self.connection.reset_buffers()
         logger.debug("Heartbeat OFF")
 
