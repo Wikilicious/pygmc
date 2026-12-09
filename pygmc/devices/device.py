@@ -1,6 +1,7 @@
 import csv
 import logging
 import struct
+import time
 
 from ..history import HistoryParser
 
@@ -119,13 +120,27 @@ class BaseDevice:
 
         logger.debug("Initialize BaseDevice")
 
-    def _heartbeat_off(self) -> None:
+    def _heartbeat_off(self, wait_sleep=0.5) -> None:
         """
         Turn heartbeat OFF.
 
         Stop writing data to buffer every second.
+
+        HEARTBEAT0 has no reply... and a GMC still busy with a command drops the next.
+        So wait for the GMC to finish HEARTBEAT0, then reset buffers.
+
+        Parameters
+        ----------
+        wait_sleep: float | int, optional
+            Seconds to wait after HEARTBEAT0, by default 0.5
+            Lower it for faster responding devices.
         """
         self.connection.write(b"<HEARTBEAT0>>")
+        # GMC-300SRe 1.14: cmd right after HEARTBEAT0 answered 6/100, 100ms later 98/100.
+        # 1st cmd after opening the port took up to 287ms. Open, HEARTBEAT0, wait, then
+        # <GETCFG>>: 0.2s missed 7/180, 0.3s & 0.5s 100/100 each. GMC-320S too #130 #131
+        # Reset AFTER the wait so heartbeat bytes that sneak in meanwhile get tossed too.
+        time.sleep(wait_sleep)
         self.connection.reset_buffers()
         logger.debug("Heartbeat OFF")
 
