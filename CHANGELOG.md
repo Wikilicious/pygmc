@@ -1,9 +1,12 @@
 # PyGMC - Change Log
 
 ## Unreleased
+- Initializing a device no longer sends the GMC anything. It used to turn heartbeat OFF.
+  - Errors or nonsensical values? The GMC may have heartbeat ON. Call `heartbeat_off()`, see Troubleshooting in the docs.
+- Added `heartbeat_off()` to turn heartbeat OFF.
 - [BUG] GMC-300S (& GMC-320S #130 #131) ignored the first command after connecting.
   - `<HEARTBEAT0>>` has no reply and these counters drop a command that shows up before they're done with it.
-  - Now waits 0.5s after `<HEARTBEAT0>>`. i.e. device init and the end of `heartbeat_live` are 0.5s slower.
+  - Now waits 0.5s after `<HEARTBEAT0>>`. i.e. `heartbeat_off()` and the end of `heartbeat_live` are 0.5s slower.
 - `send_key`, `power_off`, `power_on` & `reboot` commands have no reply either. They now wait 0.5s after too.
 
 ## 0.15.0 (2026-12-05)

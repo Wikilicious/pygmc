@@ -114,10 +114,6 @@ class BaseDevice:
             },
         }
 
-        # will likely save someone a lot of time
-        # heartbeat-on keeps writing to buffer making other functionality un-parsable
-        self._heartbeat_off()
-
         logger.debug("Initialize BaseDevice")
 
     def _write_no_reply(self, cmd: bytes, wait_sleep=0.5) -> None:
@@ -164,6 +160,26 @@ class BaseDevice:
         # Reset AFTER the wait so heartbeat bytes that sneak in meanwhile get tossed too.
         self.connection.reset_buffers()
         logger.debug("Heartbeat OFF")
+
+    def heartbeat_off(self, wait_sleep=0.5) -> None:
+        """
+        Turn heartbeat OFF.
+
+        With heartbeat ON, the GMC writes CPS to the buffer every second, unasked.
+        Those bytes mix into the replies of other commands... giving errors and
+        nonsensical values. Heartbeat can be left ON e.g. by a program stopped in the
+        middle of heartbeat_live, or by other software. Devices don't turn it OFF when
+        initialized, so call this if replies look wrong.
+
+        HEARTBEAT0 has no reply... so wait for the GMC to finish it, then reset buffers.
+
+        Parameters
+        ----------
+        wait_sleep: float | int, optional
+            Seconds to wait after HEARTBEAT0, by default 0.5
+            Lower it for faster responding devices.
+        """
+        self._heartbeat_off(wait_sleep=wait_sleep)
 
     def _heartbeat_on(self) -> None:
         """
