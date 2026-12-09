@@ -1,6 +1,8 @@
 # PyGMC - Change Log
 
 ## Unreleased
+
+## 0.16.0 (2026-12-09)
 - Initializing a device no longer sends the GMC anything. It used to turn heartbeat OFF.
   - Errors or nonsensical values? The GMC may have heartbeat ON. Call `heartbeat_off()`, see Troubleshooting in the docs.
 - Added `heartbeat_off()` to turn heartbeat OFF.

@@ -7,7 +7,7 @@ readthedocs: https://pygmc.readthedocs.io/
 Thomaz - 2023
 """
 
-__version__ = "0.15.0"
+__version__ = "0.16.0"
 __author__ = "Thomaz"
 __license__ = "MIT"
 
