@@ -1,6 +1,9 @@
 # PyGMC - Change Log
 
 ## Unreleased
+- [BUG] GMC-300S (& GMC-320S #130 #131) ignored the first command after connecting.
+  - `<HEARTBEAT0>>` has no reply and these counters drop a command that shows up before they're done with it.
+  - Now waits 0.5s after `<HEARTBEAT0>>`. i.e. device init and the end of `heartbeat_live` are 0.5s slower.
 
 ## 0.15.0 (2026-12-05)
 - Added `get_device_class(device)` to get a device class from a device version string.
