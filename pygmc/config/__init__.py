@@ -1,81 +1,27 @@
 """
-Typed, editable access to a GMC device's config.
+Read & change the config of a GQ GMC Geiger counter.
 
-The config layout depends on the device model and firmware revision. get_config_spec()
-picks the layout (a ConfigSpec) from the device's version string, and Config wraps the
-raw config bytes with typed attributes::
+    from pygmc.config import Config
 
-    from pygmc.config import Config, ThresholdMode
+    cfg = Config(cfg_bytes, "GMC-500+Re 2.22")  # bytes from the <GETCFG>> command
+    print(cfg)                                  # table of every setting
+    cfg.get_value("Speaker")                    # 1
+    cfg.get_value("Speaker", meaning=True)      # 'ON'
+    cfg.set_value("Speaker", "OFF")             # same as cfg.set_value("Speaker", 0)
+    cfg.get_changes()                           # {'Speaker': (1, 0)}
+    cfg.get_bytes()                             # every config byte, to write back
 
-    cfg = Config(cfg_bytes, "GMC-500+Re 2.22")
-    cfg.threshold_mode                       # <ThresholdMode.CPM: 0>
-    cfg.threshold_mode = ThresholdMode.USV_H
-    cfg.changes()                            # {'threshold_mode': (CPM, USV_H)}
-    bytes(cfg)                               # all 512 bytes, ready to write back
+Config only holds bytes... it never talks to the device.
+Where each setting lives, per device & firmware, is in specs.py
 """
 
 from .config import Config
-from .fields import (
-    Bool,
-    Codec,
-    ConfigError,
-    ConfigSpec,
-    Enum,
-    Field,
-    FixedStr,
-    Float,
-    Int,
-    InvertedBool,
-    LabeledIntEnum,
-    Mapped,
-)
-from .resolve import (
-    DeviceIdentity,
-    ResolvedSpec,
-    Rule,
-    format_revision,
-    get_config_spec,
-    parse_version,
-)
 from .specs import (
     RFC1201,
     RFC1801,
-    RULES,
     SPEC404,
-    BatteryType,
-    FastEstimateTime,
-    PowerSavingMode,
-    SaveMode,
-    ThresholdMode,
+    ConfigEntry,
+    ConfigSpec,
+    config_match_list,
+    get_config_spec,
 )
-
-__all__ = [
-    "RFC1201",
-    "RFC1801",
-    "RULES",
-    "SPEC404",
-    "BatteryType",
-    "Bool",
-    "Codec",
-    "Config",
-    "ConfigError",
-    "ConfigSpec",
-    "DeviceIdentity",
-    "Enum",
-    "FastEstimateTime",
-    "Field",
-    "FixedStr",
-    "Float",
-    "Int",
-    "InvertedBool",
-    "LabeledIntEnum",
-    "Mapped",
-    "PowerSavingMode",
-    "ResolvedSpec",
-    "Rule",
-    "SaveMode",
-    "ThresholdMode",
-    "format_revision",
-    "get_config_spec",
-    "parse_version",
-]

@@ -1,346 +1,320 @@
-"""The Config class: a typed, editable view of a device's raw config bytes."""
-
 import logging
+import math
+import numbers
+import struct
 
-from .fields import ConfigError, ConfigSpec
-from .resolve import ResolvedSpec, get_config_spec, parse_version
+from .specs import ISSUES_URL, get_config_spec, write_tested_versions
 
 logger = logging.getLogger("pygmc.config")
 
 
 class Config:
-    """
-    Typed, editable view of a device's config bytes.
+    """GMC device config."""
 
-    The bytes (``_cfg_bytes``) are the only copy of the values: reading an attribute
-    decodes it from them, and assigning one checks the value and packs it into them.
-    Bytes that no field covers stay as read, so the whole config can be written back.
-
-    Examples
-    --------
-    >>> cfg = Config(device.get_config(), device.get_version())
-    >>> cfg.threshold_mode
-    <ThresholdMode.CPM: 0>
-    >>> cfg.speaker = True
-    >>> cfg.changes()
-    {'speaker': (False, True)}
-    """
-
-    def __init__(self, cfg_bytes, version=None, *, spec=None, rules=None, default=None):
+    def __init__(self, cfg_bytes, version, config_spec=None):
         """
-        Wrap a device's config bytes.
+        Read & change the config of a GMC device.
+
+        The config bytes are the source of truth. Values are read from them and
+        changes are written into them... nothing is sent to the device.
 
         Parameters
         ----------
         cfg_bytes: bytes
-            The device's <GETCFG>> reply.
-        version: str | bytes | None
-            The device's <GETVER>> reply, e.g. "GMC-500+Re 2.22". It picks the spec,
-            and before a write it confirms the config came from the same device.
-        spec: ConfigSpec | None
-            Use this spec instead of looking one up, e.g. to try a firmware with no
-            rule yet. Writing then needs ``force=True``.
-        rules: iterable of Rule | None
-            Rules to look the spec up in. Default: pygmc.config.specs.RULES.
-        default: ConfigSpec | None
-            Spec to fall back on, without writes, when no rule matches.
+            Config bytes from the device <GETCFG>> command.
+        version: str
+            Device version from device.get_version() e.g. "GMC-500+Re 2.22"
+            Picks the config spec, and keeps the config from being written to a
+            different device.
+        config_spec: pygmc.config.ConfigSpec | None, optional
+            Spec to use instead of looking it up from version. Default None.
+            e.g. try the closest spec on a firmware pygmc doesn't know yet.
 
         Raises
         ------
         TypeError
-            cfg_bytes isn't bytes, or neither version nor spec was given.
-        ConfigError
-            No spec matches the version, or cfg_bytes has the wrong length.
+            cfg_bytes isn't bytes, or version isn't a str.
+        ValueError
+            No config spec for version, or cfg_bytes is the wrong size for the spec.
         """
-        if not isinstance(cfg_bytes, (bytes, bytearray, memoryview)):
+        if not isinstance(cfg_bytes, (bytes, bytearray)):
             raise TypeError(
-                "expected the raw config bytes (the <GETCFG>> reply), "
+                f"cfg_bytes must be the bytes from <GETCFG>>, "
                 f"got {type(cfg_bytes).__name__}"
             )
-        if spec is not None:
-            if not isinstance(spec, ConfigSpec):
-                raise TypeError(f"spec must be a ConfigSpec, got {spec!r}")
-            identity = None if version is None else parse_version(version)
-            resolved = ResolvedSpec(spec, identity, None, False)
-        elif version is not None:
-            resolved = get_config_spec(version, rules=rules, default=default)
-        else:
-            raise TypeError("Config needs the device's version string or a spec")
-
-        raw = bytes(cfg_bytes)
-        if len(raw) != resolved.spec.size:
-            raise ConfigError(
-                f"config spec {resolved.spec.name!r} expects {resolved.spec.size} "
-                f"bytes, got {len(raw)}"
-            )
-        object.__setattr__(self, "_resolved", resolved)
-        object.__setattr__(self, "_original", raw)
-        object.__setattr__(self, "_cfg_bytes", bytearray(raw))
-        for problem in resolved.spec.check(raw):
-            logger.warning(
-                f"{problem} (config spec {resolved.spec.name!r}); "
-                "writing is refused until it's understood"
+        if not isinstance(version, str):
+            raise TypeError(
+                f"version must be the str from device.get_version(), "
+                f"got {type(version).__name__}"
             )
 
-    @classmethod
-    def from_device(cls, device, **kwargs):
-        """
-        Read the config from a device.
-
-        Calls ``device.get_version()`` and ``device.get_config()``; the latter must
-        return the raw config bytes. Keyword arguments go to Config().
-        """
-        version = device.get_version()
-        return cls(device.get_config(), version, **kwargs)
-
-    # What the config is ##############################################################
-
-    @property
-    def spec(self):
-        """The ConfigSpec that decodes the bytes."""
-        return self._resolved.spec
-
-    @property
-    def identity(self):
-        """The device's parsed version (DeviceIdentity), or None."""
-        return self._resolved.identity
-
-    @property
-    def version(self):
-        """The device's version string, e.g. "GMC-500+Re 2.22", or None."""
-        identity = self._resolved.identity
-        return None if identity is None else identity.version
-
-    @property
-    def rule(self):
-        """The Rule that picked the spec; None for an explicit or default spec."""
-        return self._resolved.rule
-
-    @property
-    def verified(self):
-        """Whether the spec is verified for this device, so writes are allowed."""
-        return self._resolved.verified
-
-    @property
-    def original(self):
-        """The config bytes as read from the device. Never changes."""
-        return self._original
-
-    @property
-    def modified(self):
-        """Whether any byte differs from the bytes as read."""
-        return self._cfg_bytes != self._original
-
-    # Fields ##########################################################################
-
-    def _get_field(self, name):
-        field = self._resolved.spec.fields.get(name)
-        if field is None:
-            raise AttributeError(
-                f"config {self._resolved.spec.name!r} has no field {name!r}"
+        if config_spec is None:
+            config_spec = get_config_spec(version)
+        if config_spec is None:
+            raise ValueError(
+                f"No config spec for version={version!r}. Pass config_spec to pick "
+                f"one, and please open an issue {ISSUES_URL}"
             )
-        return field
 
-    def __getattr__(self, name):
-        """Decode a field's value from the config bytes."""
-        # Only called when normal lookup fails. Internal names must not recurse.
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return self._get_field(name).decode(self._cfg_bytes)
-
-    def __setattr__(self, name, value):
-        """Check a field's new value and pack it into the config bytes."""
-        field = self._get_field(name)
-        if not field.writable:
-            raise AttributeError(
-                f"field {name!r} is read-only in config {self._resolved.spec.name!r}"
+        if len(cfg_bytes) != config_spec.size:
+            raise ValueError(
+                f"Config spec {config_spec.name} expects {config_spec.size} bytes, "
+                f"got {len(cfg_bytes)}"
             )
-        self._cfg_bytes[field.offset : field.end] = field.encode(value)
 
-    def __delattr__(self, name):
-        """Fields can't be deleted."""
-        raise AttributeError(f"can't delete {name!r} from a config")
+        self.version = version
+        self.spec = config_spec
+        # The source of truth... set_value() changes these bytes
+        self._cfg_bytes = bytearray(cfg_bytes)
+        # As read from the device... to see what changed
+        self._original_bytes = bytes(cfg_bytes)
 
-    def __contains__(self, name):
-        """Whether the spec has a field called ``name``."""
-        return name in self._resolved.spec.fields
+        # A value the spec doesn't allow hints at the wrong spec for this firmware
+        for problem in self._get_problems():
+            logger.warning(f"{version} config: {problem}")
 
-    def __dir__(self):
-        """Attributes plus field names, for tab completion."""
-        return sorted(set(super().__dir__()) | set(self._resolved.spec.fields))
+    def _get_entry(self, name):
+        if name not in self.spec.entries:
+            names = ", ".join(self.spec.entries)
+            raise KeyError(f"{name!r} isn't in the {self.spec.name} config: {names}")
+        return self.spec.entries[name]
 
-    def field(self, name):
-        """The Field called ``name``: offset, format, choices, writable, description."""
-        try:
-            return self._resolved.spec.fields[name]
-        except KeyError:
-            raise KeyError(
-                f"config {self._resolved.spec.name!r} has no field {name!r}"
-            ) from None
-
-    def to_dict(self, raw=False):
+    def _check_value(self, name, value):
         """
-        All field values.
+        Check a value is allowed for a setting & return the value to store.
 
-        Parameters
-        ----------
-        raw: bool
-            False: field names and Python values. True: the legacy ``get_config()``
-            dict, with legacy keys and raw struct values.
-
-        Returns
-        -------
-        dict
-        """
-        fields = self._resolved.spec.fields.values()
-        if raw:
-            return {
-                field.key or field.name: field.unpack(self._cfg_bytes) for field in fields
-            }
-        return {field.name: field.decode(self._cfg_bytes) for field in fields}
-
-    def changes(self, other=None):
-        """
-        Fields whose values differ, as ``{name: (old, new)}``.
-
-        Parameters
-        ----------
-        other: Config | bytes | None
-            What to compare with: ``old`` comes from it, ``new`` from this config.
-            Default: the bytes as read. Bytes no field covers aren't compared.
-
-        Returns
-        -------
-        dict
-        """
-        spec = self._resolved.spec
-        if other is None:
-            base = self._original
-        elif isinstance(other, Config):
-            if other.spec is not spec:
-                raise ValueError(
-                    f"can't compare config {spec.name!r} with config {other.spec.name!r}"
-                )
-            base = bytes(other)
-        else:
-            base = bytes(other)
-            if len(base) != spec.size:
-                raise ValueError(f"expected {spec.size} bytes, got {len(base)}")
-        current = self._cfg_bytes
-        return {
-            name: (field.decode(base), field.decode(current))
-            for name, field in spec.fields.items()
-            if base[field.offset : field.end] != current[field.offset : field.end]
-        }
-
-    def check(self):
-        """Values the spec doesn't understand, as messages; empty if none."""
-        return self._resolved.spec.check(self._cfg_bytes)
-
-    # Writing #########################################################################
-
-    def _write_problems(self, device_version):
-        """(problems force can't skip, problems force skips)."""
-        hard = []
-        identity = self._resolved.identity
-        device = parse_version(device_version)
-        if identity is None or identity.model is None:
-            hard.append(
-                "the config has no recognised device version, so it can't be matched "
-                "to the device"
-            )
-        elif (identity.model, identity.revision) != (device.model, device.revision):
-            hard.append(
-                f"the config was read from {identity.version!r} but the device "
-                f"reports {device.version!r}"
-            )
-        soft = []
-        if not self._resolved.verified:
-            soft.append(
-                f"config spec {self._resolved.spec.name!r} is not verified for "
-                f"{self.version!r}: no write-and-read-back test has been done on that "
-                "model and revision"
-            )
-        soft.extend(self.check())
-        return hard, soft
-
-    def write_problems(self, device_version, force=False):
-        """
-        Reasons not to write this config to a device; an empty list means none.
-
-        Parameters
-        ----------
-        device_version: str | bytes
-            The <GETVER>> reply of the device about to be written.
-        force: bool
-            Skip the unverified-spec and not-understood-value checks. Use it only to
-            verify a firmware revision on hardware. A config from a different device
-            is never allowed.
-
-        Returns
-        -------
-        list[str]
-        """
-        hard, soft = self._write_problems(device_version)
-        return hard if force else hard + soft
-
-    def ensure_writable(self, device_version, force=False):
-        """
-        Raise ConfigError unless this config may be written to the device.
-
-        Parameters
-        ----------
-        device_version: str | bytes
-            The <GETVER>> reply of the device about to be written.
-        force: bool
-            See write_problems(). A forced write logs a warning.
+        A meaning is swapped for its stored value e.g. "OFF" -> 0
 
         Raises
         ------
-        ConfigError
-            With every reason the write is refused.
+        TypeError
+            Wrong type of value.
+        ValueError
+            Value not allowed.
         """
-        hard, soft = self._write_problems(device_version)
-        problems = hard if force else hard + soft
-        if problems:
-            raise ConfigError("refusing to write the config: " + "; ".join(problems))
-        if soft:
-            logger.warning(f"Forcing a config write despite: {'; '.join(soft)}")
+        entry = self._get_entry(name)
+        meanings = entry.value_to_meaning
 
-    # Plumbing ########################################################################
+        if meanings:
+            choices = ", ".join(f"{k}={v}" for k, v in meanings.items())
+        else:
+            choices = "a number"
 
-    def copy(self):
-        """Independent copy, with the same original bytes and edits."""
-        new = object.__new__(type(self))
-        object.__setattr__(new, "_resolved", self._resolved)
-        object.__setattr__(new, "_original", self._original)
-        object.__setattr__(new, "_cfg_bytes", bytearray(self._cfg_bytes))
-        return new
+        # True/False are ambiguous... e.g. Power stores 0=ON
+        if isinstance(value, bool):
+            raise TypeError(f"{name} takes {choices}... not True/False")
 
-    def __copy__(self):
-        """Same as copy(): the config bytes must not be shared."""
-        return self.copy()
+        if meanings:
+            if isinstance(value, numbers.Integral) and value in meanings:
+                return int(value)
+            for stored, meaning in meanings.items():
+                if value == meaning:
+                    return stored
+                if isinstance(value, str) and value.lower() == str(meaning).lower():
+                    return stored
+            raise ValueError(f"{name}={value!r} is not one of {choices}")
 
-    def __deepcopy__(self, memo):
-        """Same as copy(): specs and rules don't change, so they can be shared."""
-        return self.copy()
+        if entry.type_.endswith("f"):
+            if not isinstance(value, numbers.Real):
+                raise TypeError(f"{name} takes a number, got {value!r}")
+            if not math.isfinite(value):
+                raise ValueError(f"{name}={value} is not a finite number")
+        elif not isinstance(value, numbers.Integral):
+            raise TypeError(f"{name} takes a whole number, got {value!r}")
 
-    def __bytes__(self):
-        """The current config bytes: what a write sends."""
+        if entry.min_value is not None and value < entry.min_value:
+            raise ValueError(f"{name}={value} is below the minimum {entry.min_value}")
+        if entry.max_value is not None and value > entry.max_value:
+            raise ValueError(f"{name}={value} is above the maximum {entry.max_value}")
+
+        try:
+            struct.pack(entry.type_, value)
+        except (struct.error, OverflowError) as e:
+            raise ValueError(
+                f"{name}={value} doesn't fit in {entry.size} byte(s): {e}"
+            ) from None
+
+        return value
+
+    def _get_problems(self) -> list:
+        """List stored values the spec doesn't allow e.g. ThresholdMode=3"""
+        problems = []
+        for name in self.spec.entries:
+            try:
+                self._check_value(name, self.get_value(name))
+            except (TypeError, ValueError) as e:
+                problems.append(str(e))
+        return problems
+
+    def get_value(self, name: str, meaning: bool = False):
+        """
+        Get the value of a setting.
+
+        Parameters
+        ----------
+        name: str
+            Setting name e.g. "Speaker". print(config) lists them all.
+        meaning: bool, optional
+            Return what the value means e.g. "ON" instead of 1. Default False.
+            Settings without meanings return the value.
+
+        Returns
+        -------
+        int | float | str
+
+        Raises
+        ------
+        KeyError
+            Unknown setting name.
+        """
+        entry = self._get_entry(name)
+        value = struct.unpack_from(entry.type_, self._cfg_bytes, entry.index)[0]
+        if meaning:
+            return entry.value_to_meaning.get(value, value)
+        return value
+
+    def set_value(self, name: str, value) -> None:
+        """
+        Change a setting.
+
+        Only the bytes held here change... nothing is sent to the device.
+
+        Parameters
+        ----------
+        name: str
+            Setting name e.g. "Speaker". print(config) lists them all.
+        value: int | float | str
+            New value e.g. 0, or its meaning e.g. "OFF"
+
+        Raises
+        ------
+        KeyError
+            Unknown setting name.
+        ValueError
+            Read-only setting, or a value the setting doesn't allow.
+        TypeError
+            Wrong type of value e.g. 1.5 for a whole-number setting.
+        """
+        entry = self._get_entry(name)
+        if not entry.writable:
+            raise ValueError(f"{name} is read-only. {entry.description}".strip())
+
+        value = self._check_value(name, value)
+        end = entry.index + entry.size
+        self._cfg_bytes[entry.index : end] = struct.pack(entry.type_, value)
+        logger.debug(f"Set config {name}={value}")
+
+    def get_changes(self) -> dict:
+        """
+        Get the settings changed since the config was read.
+
+        Returns
+        -------
+        dict
+            {name: (old_value, new_value)}
+        """
+        changes = {}
+        for name, entry in self.spec.entries.items():
+            start, end = entry.index, entry.index + entry.size
+            if self._cfg_bytes[start:end] == self._original_bytes[start:end]:
+                continue
+            old_value = struct.unpack_from(entry.type_, self._original_bytes, start)[0]
+            changes[name] = (old_value, self.get_value(name))
+        return changes
+
+    def get_bytes(self) -> bytes:
+        """
+        Get the config bytes, with any changes, to write back to the device.
+
+        Bytes no setting covers are kept exactly as the device sent them.
+
+        Returns
+        -------
+        bytes
+        """
         return bytes(self._cfg_bytes)
 
-    def __eq__(self, other):
-        """Same spec and same bytes."""
-        if not isinstance(other, Config):
-            return NotImplemented
-        return other.spec is self.spec and other._cfg_bytes == self._cfg_bytes
+    def to_dict(self, meaning: bool = False) -> dict:
+        """
+        Get every setting as a dict.
 
-    __hash__ = None  # mutable
+        Parameters
+        ----------
+        meaning: bool, optional
+            Values as meanings e.g. "ON" instead of 1. Default False.
+
+        Returns
+        -------
+        dict
+            {name: value}
+        """
+        return {name: self.get_value(name, meaning=meaning) for name in self.spec.entries}
+
+    def check_before_write(self, version: str, force: bool = False) -> None:
+        """
+        Check the config is safe to write to a device. Raise an error if not.
+
+        Parameters
+        ----------
+        version: str
+            Version of the device about to be written to, from device.get_version()
+        force: bool, optional
+            Write anyway when writing was never tested on this version, or the config
+            holds values its spec doesn't allow. Default False.
+            A config from a different device version is always refused.
+
+        Raises
+        ------
+        ValueError
+            Not safe to write.
+        """
+        if version != self.version:
+            raise ValueError(
+                f"Config is from {self.version!r}... refusing to write it to {version!r}"
+            )
+
+        problems = self._get_problems()
+        if version not in write_tested_versions:
+            problems.append(f"writing the config was never tested on {version}")
+
+        if problems and not force:
+            raise ValueError(
+                "Refusing to write the config: "
+                + "; ".join(problems)
+                + ". Use force=True to write anyway."
+            )
+        for problem in problems:
+            logger.warning(f"Writing the config anyway (force=True): {problem}")
+
+    def __str__(self):
+        """Table of every setting, for print(config)."""
+        changes = self.get_changes()
+        lines = [
+            f"{self.version} config (spec {self.spec.name}, {self.spec.size} bytes)",
+            f"{'Name':<21} {'Value':<12} {'Meaning':<18} {'Writable':<8} Description",
+        ]
+        for name, entry in self.spec.entries.items():
+            value = self.get_value(name)
+            meaning = ""
+            if entry.value_to_meaning:
+                meaning = entry.value_to_meaning.get(value, "unknown")
+            if isinstance(value, float):
+                # float32 0.38999998569488525 shows as 0.39
+                value = f"{value:g}"
+            writable = "yes" if entry.writable else "no"
+            if name in changes:
+                name = f"{name} *"
+            lines.append(
+                f"{name:<21} {value!s:<12} {meaning!s:<18} {writable:<8} "
+                f"{entry.description}".rstrip()
+            )
+        if changes:
+            lines.append("* changed, not written to the device")
+        return "\n".join(lines)
 
     def __repr__(self):
-        """Show the spec, the version and the changed fields."""
-        changed = ", ".join(self.changes()) or "none"
+        """Short summary... print(config) shows every setting."""
         return (
-            f"<Config {self._resolved.spec.name!r} version={self.version!r} "
-            f"changed: {changed}>"
+            f"<Config {self.version!r} spec={self.spec.name} "
+            f"changes={len(self.get_changes())}>"
         )
