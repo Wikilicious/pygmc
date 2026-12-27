@@ -1,27 +1,41 @@
 """
-Read & change the config of a GQ GMC Geiger counter.
+Explore a GMC configuration in memory.
 
-    from pygmc.config import Config
+    from pygmc.config import ConfigManager, ConfigW64, get_config_spec
 
-    cfg = Config(cfg_bytes, "GMC-500+Re 2.22")  # bytes from the <GETCFG>> command
-    print(cfg)                                  # table of every setting
-    cfg.get_value("Speaker")                    # 1
-    cfg.get_value("Speaker", meaning=True)      # 'ON'
-    cfg.set_value("Speaker", "OFF")             # same as cfg.set_value("Speaker", 0)
-    cfg.get_changes()                           # {'Speaker': (1, 0)}
-    cfg.get_bytes()                             # every config byte, to write back
+    version = "GMC-500+Re 2.22"
+    spec = get_config_spec(version)       # ConfigW64, read spec.size bytes
+    cfg = ConfigManager(config_bytes, version, spec=spec)
+    print(cfg)
+    speaker = cfg.entries.speaker         # try cfg.entries.<TAB>
+    speaker.value = True
+    print(cfg.get_changes())
+    cfg.reset()                           # restores all settings, including speaker
 
-Config only holds bytes... it never talks to the device.
-Where each setting lives, per device & firmware, is in specs.py
+Omit spec for automatic lookup, or pass e.g. spec=ConfigW64 to explicitly
+select the layout. The binary images include private data. Don't share them!
 """
 
-from .config import Config
+from .auto_get_config import get_config_spec
+from .config import ConfigManager
+from .entries import (
+    BaseConfigEntry,
+    ConfigEntryBool,
+    ConfigEntryDateTime,
+    ConfigEntryEnum,
+    ConfigEntryRange,
+    ConfigEntrySPIAddress,
+    ConfigEntryText,
+    ConfigEntryTextUnwise,
+)
 from .specs import (
-    RFC1201,
-    RFC1801,
-    SPEC404,
-    ConfigEntry,
-    ConfigSpec,
-    config_match_list,
-    get_config_spec,
+    BaseConfigSpec,
+    ConfigC6,
+    ConfigL,
+    ConfigS1,
+    ConfigS2,
+    ConfigV5,
+    ConfigW6,
+    ConfigW32,
+    ConfigW64,
 )

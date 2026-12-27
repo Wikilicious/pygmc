@@ -1,0 +1,273 @@
+"""Offline regression checks. Run with python -B -m unittest validation_tests.selftest."""
+
+import io
+import json
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
+from unittest.mock import patch
+
+from pygmc.config import ConfigEntryDateTime, ConfigManager
+
+from . import runner, settings
+from .link import ObservedConnection, StopRunError
+from .simulator import PROFILES, SimulatedSerial
+
+
+def _run(peer, *options):
+    """Capture the same report as the CLI, with no live port or disk output."""
+    args = runner._parser().parse_args(
+        ["--simulate", peer.profile, "--baudrate", str(peer.baudrate), *options]
+    )
+    file = io.StringIO()
+    with patch.object(runner, "_open", return_value=peer), redirect_stdout(io.StringIO()):
+        rc = runner.execute(args, runner.select(args), runner.Report(file, False))
+    return rc, [json.loads(line) for line in file.getvalue().splitlines()]
+
+
+class RunnerTests(unittest.TestCase):
+    """Exercise the runner with synthetic serial peers."""
+
+    def test_history_datetime(self):
+        """Check all six offsets and keep timestamp changes out of stability failures."""
+        stamp = bytes([24, 2, 29, 23, 59, 58])
+        for profile, index in (
+            ("300", 69),
+            ("300s-early", 70),
+            ("300s", 72),
+            ("320v5", 164),
+            ("500-early", 264),
+            ("500", 374),
+        ):
+            with self.subTest(profile=profile):
+                peer = SimulatedSerial(profile, 115200, 5)
+                before = ConfigManager(peer.image, peer.version)
+                peer.image[index : index + 6] = stamp
+                after = ConfigManager(peer.image, peer.version)
+                entry = after.entries.datetime
+                self.assertIsInstance(entry, ConfigEntryDateTime)
+                self.assertFalse(entry.writable)
+                self.assertEqual(entry.raw_value, stamp)
+                self.assertEqual(entry.value, datetime(2024, 2, 29, 23, 59, 58))
+                self.assertEqual(after.to_dict()["datetime"], entry.value)
+                self.assertEqual(after.validate(), [])
+                self.assertEqual(
+                    settings.differences(before, after),
+                    {"volatile": list(range(index, index + 6)), "other": []},
+                )
+
+    def test_unset_and_invalid_datetime(self):
+        """An erased date is empty. A malformed calendar date is a validation issue."""
+        for raw, valid in (
+            (bytes(6), True),
+            (b"\xff" * 6, True),
+            (bytes([23, 2, 29, 12, 0, 0]), False),
+        ):
+            with self.subTest(raw=raw):
+                peer = SimulatedSerial("300s-early", 57600, 5)
+                peer.image[70:76] = raw
+                cfg = ConfigManager(peer.image, peer.version)
+                self.assertIsNone(cfg.entries.datetime.value)
+                self.assertEqual(cfg.entries.datetime.raw_value, raw)
+                self.assertEqual(bool(cfg.validate()), not valid)
+                rc, _ = _run(peer, "--check", "config.fields")
+                self.assertEqual(rc, 0 if valid else 1)
+
+    def test_profiles(self):
+        """Exercise all layouts including two deliberately conflicting profiles."""
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                peer = SimulatedSerial(profile, 115200, 5)
+                before = bytes(peer.image)
+                rc, events = _run(peer)
+                failed = [
+                    e["check"] for e in events if e.get("status") in ("fail", "error")
+                ]
+                expected = {
+                    "500-early": ["device.cpm", "device.cps"],
+                    "600": ["config.legacy"],
+                }.get(profile, [])
+                self.assertEqual(failed, expected)
+                self.assertEqual(rc, int(bool(expected)))
+                self.assertFalse(peer.is_open)
+                self.assertEqual(before, peer.image)
+                self.assertTrue(
+                    all(e.get("command", "GET").startswith("GET") for e in events)
+                )
+                self.assertEqual(events[-1]["unrun"], 0)
+
+    def test_gates(self):
+        """Dangerous and ambiguous plans must fail before any serial open."""
+        for args in (
+            ["--port", "auto", "--risk", "all", "--allow-risky"],
+            ["--port", "auto", "--category", "write", "--allow-risky"],
+            ["--port", "COM1", "--category", "write"],
+            ["--port", "COM1", "--check", "config-edit.speaker"],
+            ["--port", "COM1", "--risk", "risky"],
+            ["--port", "COM1", "--check", "device.heartbeat"],
+            ["--port", "COM1", "--iterations", "0"],
+        ):
+            with (
+                self.subTest(args=args),
+                redirect_stderr(io.StringIO()),
+                patch.object(runner, "_open") as opening,
+            ):
+                with self.assertRaises(SystemExit):
+                    runner.main(args)
+                opening.assert_not_called()
+
+    def test_allowlist(self):
+        """Block persistent changes and out-of-range history reads at the wire."""
+        peer = SimulatedSerial("500", 115200, 5)
+        link = ObservedConnection(peer, runner.Report(io.StringIO(), False))
+        link.flash_size = 65536
+        for cmd in (
+            b"<ECFG>>",
+            b"<WCFG\x00\x00\x00>>",
+            b"<REBOOT>>",
+            b"<HEARTBEAT1>>",
+            b"<SPEAKER0>>",
+            b"<SPEAKER1>>",
+            b"<SPIR\x00\xff\xff\x00\x02>>",
+            b"<SPIR\x00\x00\x00\x00\x41>>",
+        ):
+            with self.assertRaises(StopRunError):
+                link.write(cmd)
+
+    def test_redaction_and_fuzz(self):
+        """Check deterministic trials and private data handling across a wrong layout."""
+
+        def trials():
+            peer = SimulatedSerial("500", 115200, 5)
+            secret = b"synthetic-secret"
+            peer.image[133 : 133 + len(secret)] = secret
+            rc, events = _run(
+                peer,
+                "--check",
+                "device.serial",
+                "--check",
+                "config.fields",
+                "--check",
+                "fuzz.config",
+                "--check",
+                "fuzz.commands",
+                "--check",
+                "fuzz.history",
+                "--layout",
+                "W32",
+                "--seed",
+                "987",
+            )
+            self.assertEqual(rc, 0)
+            log = json.dumps(events)
+            for marker in (secret, b"example"):
+                self.assertNotIn(marker.decode(), log)
+                self.assertNotIn(marker.hex(), log)
+            return [
+                {k: v for k, v in e.items() if k != "time"}
+                for e in events
+                if e["event"] == "trial"
+            ]
+
+        first = trials()
+        self.assertEqual(len(first), 72)
+        self.assertEqual(first, trials())
+
+    def test_extra_byte(self):
+        """A reply that PyGMC could silently truncate must still fail."""
+        peer = SimulatedSerial("500", 115200, 5)
+        original = peer.write
+
+        def extra(cmd):
+            original(cmd)
+            if cmd == b"<GETCPM>>":
+                peer.pending += b"!"
+
+        peer.write = extra
+        rc, events = _run(peer, "--check", "device.cpm")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(e.get("received_bytes") == 5 for e in events))
+
+    def test_independent_resolvers(self):
+        """A known config layout survives an unrecognized device alias."""
+        peer = SimulatedSerial("500", 115200, 5)
+        peer.version = "GMC500+Re 2.22"
+        rc, events = _run(peer, "--check", "device.cpm", "--check", "config.fields")
+        self.assertEqual(rc, 0)
+        self.assertEqual(events[-1]["results"], {"skip": 1, "pass": 1})
+        peer = SimulatedSerial("300s", 115200, 5)
+        rc, events = _run(peer, "--check", "config.layout", "--layout", "W64")
+        self.assertEqual(rc, 0)
+        self.assertEqual(events[-1]["results"], {"pass": 1})
+
+    def test_heartbeat_interruption(self):
+        """Interrupt the generator after HEARTBEAT1 and verify cleanup."""
+        peer = SimulatedSerial("500", 115200, 5)
+        original = peer.read_until
+
+        def interrupt(**kwargs):
+            if peer.streaming:
+                raise KeyboardInterrupt
+            return original(**kwargs)
+
+        peer.read_until = interrupt
+        rc, events = _run(
+            peer, "--check", "device.heartbeat", "--risk", "risky", "--allow-risky"
+        )
+        self.assertEqual(rc, 130)
+        self.assertFalse(peer.streaming)
+        self.assertFalse(peer.is_open)
+        self.assertEqual(events[-1]["results"], {"interrupted": 1})
+
+    def test_disconnect(self):
+        """Stop the run on serial loss, keep the result and close the port."""
+        peer = SimulatedSerial("500", 115200, 5)
+        send = peer.write
+
+        def disconnect(cmd):
+            if cmd == b"<GETCPM>>":
+                raise OSError("private error details")
+            return send(cmd)
+
+        peer.write = disconnect
+        rc, events = _run(peer, "--check", "device.cpm", "--check", "device.cps")
+        self.assertEqual(rc, 2)
+        self.assertEqual(events[-1]["unrun"], 1)
+        self.assertNotIn("private error details", json.dumps(events))
+        self.assertFalse(peer.is_open)
+
+    def test_led_restoration(self):
+        """Check both a clean restore and a meter that silently ignores restoration."""
+        for stuck in (False, True):
+            peer = SimulatedSerial("500", 115200, 5)
+            if stuck:
+                target = 1 - peer.image[60]
+
+                def stuck_led():
+                    peer.image[60] = target
+
+                peer.toggle_led = stuck_led
+            rc, events = _run(
+                peer, "--check", "config-edit.led", "--risk", "risky", "--allow-risky"
+            )
+            self.assertEqual(rc, 2 if stuck else 0)
+            self.assertEqual(
+                [e["verified"] for e in events if e["event"] == "restoration"],
+                [not stuck],
+            )
+
+    def test_durations(self):
+        """Use a virtual clock to exercise the complete hour and day schedules."""
+        for tier, seconds in [("minute", 60), ("hour", 3600), ("day", 86400)]:
+            now = [0]
+
+            def advance(delay):
+                now[0] += delay
+
+            with patch("time.monotonic", lambda: now[0]), patch("time.sleep", advance):
+                peer = SimulatedSerial("500", 115200, 5)
+                rc, events = _run(peer, "--category", "soak", "--duration", tier)
+                self.assertEqual(rc, 0)
+                elapsed = [e["elapsed_s"] for e in events if e["event"] == "sample"]
+                self.assertGreaterEqual(elapsed[-1], seconds)
+                self.assertLess(elapsed[-1], seconds + 1)
