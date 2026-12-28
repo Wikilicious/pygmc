@@ -1,27 +1,113 @@
 """
 One descriptor per setting in a GMC config.
 
-ConfigW64.speaker describes a byte. cfg.entries.speaker is a copy bound to
-one meter's current config. Cache the copy, never the value... even a reference
-held across cfg.reset() should see the restored bytes.
+ConfigW64.speaker describes a byte. cfg.entries.speaker is a view of that
+setting in one meter's working config. Cache the view, never the value...
+references held across a reset or a fresh GETCFG should still work.
 """
 
 import math
 import numbers
 import struct
-from copy import copy
 from datetime import datetime
 from types import MappingProxyType
-from typing import TypeVar
+from typing import TYPE_CHECKING, Generic, Optional, TypeVar, overload
+
+if TYPE_CHECKING:
+    from .specs.base import BaseConfigSpec
 
 _Entry = TypeVar("_Entry", bound="BaseConfigEntry")
+
+
+class BoundConfigEntry(Generic[_Entry]):
+    """One setting in a working config. Binding doesn't read or validate its bytes."""
+
+    __slots__ = ("_definition", "_config_bytes")
+
+    def __init__(self, definition: _Entry, config_bytes: bytearray):
+        """Keep the shared definition and the manager's live buffer."""
+        self._definition = definition
+        self._config_bytes = config_bytes
+
+    @property
+    def definition(self) -> _Entry:
+        """The spec's descriptor, including type-specific details such as min_value."""
+        return self._definition
+
+    @property
+    def name(self):
+        """Setting name in the spec."""
+        return self.definition.name
+
+    @property
+    def index(self):
+        """First byte of this setting in GETCFG."""
+        return self.definition.index
+
+    @property
+    def size(self):
+        """Number of bytes occupied by this setting."""
+        return self.definition.size
+
+    @property
+    def type_(self):
+        """Struct format used to unpack the stored value."""
+        return self.definition.type_
+
+    @property
+    def description(self):
+        """Notes from the config spec."""
+        return self.definition.description
+
+    @property
+    def writable(self):
+        """Whether PyGMC supports editing this setting in memory."""
+        return self.definition.writable
+
+    @property
+    def value(self):
+        """Decoded setting. An unknown enum or flag code gives None."""
+        return self.definition.get_value(self._config_bytes)
+
+    @value.setter
+    def value(self, value):
+        self.definition.set_value(self._config_bytes, value)
+
+    @property
+    def raw_value(self):
+        """Stored number or fixed-width bytes, before any translation."""
+        return self.definition.get_raw_value(self._config_bytes)
+
+    @raw_value.setter
+    def raw_value(self, value):
+        self.definition.set_raw_value(self._config_bytes, value)
+
+    @property
+    def problem(self) -> Optional[str]:
+        """Explain an invalid stored value, or return None if there is no issue."""
+        return self.definition.validate(self._config_bytes)
+
+    @property
+    def is_valid(self) -> bool:
+        """Check only this setting, including when its decoded value is None."""
+        return self.problem is None
+
+    def __dir__(self):
+        """Keep raw access out of tab completion for private settings."""
+        names = super().__dir__()
+        if self.definition._private:
+            names.remove("raw_value")
+        return names
+
+    def __repr__(self):
+        """Show the current value alongside its definition."""
+        return self.definition._format_repr(self)
 
 
 class BaseConfigEntry:
     """A single setting. Subclasses translate between stored and Python values."""
 
     name = None
-    _config_bytes = None
     _details = ()
     _private = False
 
@@ -48,15 +134,21 @@ class BaseConfigEntry:
             raise ValueError(f"Entry {self.name!r} is already assigned")
         self.name = name
 
-    def __get__(self: _Entry, instance, owner=None) -> _Entry:
-        """Bind lazily, keeping the concrete entry type for tab completion."""
+    @overload
+    def __get__(self: _Entry, instance: None, owner=None) -> _Entry: ...
+
+    @overload
+    def __get__(
+        self: _Entry, instance: "BaseConfigSpec", owner=None
+    ) -> BoundConfigEntry[_Entry]: ...
+
+    def __get__(self, instance, owner=None):
+        """Expose the definition on a class and a lazy view on a spec instance."""
         if instance is None:
             return self
         cache = instance._bound_entries
         if self.name not in cache:
-            entry = copy(self)
-            object.__setattr__(entry, "_config_bytes", instance._config_bytes)
-            cache[self.name] = entry
+            cache[self.name] = BoundConfigEntry(self, instance._config_bytes)
         return cache[self.name]
 
     def __set__(self, instance, value):
@@ -68,7 +160,7 @@ class BaseConfigEntry:
 
     def __setattr__(self, name, value):
         """Freeze the field definition once Python has assigned its name."""
-        if self.name is not None and name not in ("value", "raw_value"):
+        if self.name is not None:
             raise AttributeError(f"{self.name}.{name} is read-only")
         object.__setattr__(self, name, value)
 
@@ -76,10 +168,9 @@ class BaseConfigEntry:
         """Keep the definition intact."""
         raise AttributeError(f"Cannot delete {name!r} from a config entry")
 
-    def _read_raw(self, data):
-        if data is None:
-            raise AttributeError("Read values on cfg.entries, not the spec class")
-        return struct.unpack_from(self.type_, data, self.index)[0]
+    def get_raw_value(self, config_bytes):
+        """Unpack this field from an original or working GETCFG image."""
+        return struct.unpack_from(self.type_, config_bytes, self.index)[0]
 
     def _decode(self, raw):
         return raw
@@ -87,29 +178,38 @@ class BaseConfigEntry:
     def _encode(self, value):
         return value
 
-    @property
-    def value(self):
-        """Decoded setting. An unknown enum or flag code gives None."""
-        return self._decode(self.raw_value)
+    def get_value(self, config_bytes):
+        """Decode just this field. Use validate() to diagnose malformed values."""
+        raw = self.get_raw_value(config_bytes)
+        try:
+            return self._decode(raw)
+        except ValueError:
+            # Undocumented firmware can invalidate one field in an otherwise useful dump.
+            return None
 
-    @value.setter
-    def value(self, value):
+    def set_value(self, config_bytes, value):
+        """Encode a decoded value and store it in the working image."""
         self._check_writable()
-        self._store(self._encode(value))
+        self._store(config_bytes, self._encode(value))
 
-    @property
-    def raw_value(self):
-        """Stored number or fixed-width bytes, before any translation."""
-        return self._read_raw(self._config_bytes)
-
-    @raw_value.setter
-    def raw_value(self, value):
+    def set_raw_value(self, config_bytes, value):
+        """Check and store a raw value without translating it."""
         self._check_writable()
-        self._store(value)
+        self._store(config_bytes, value)
+
+    def validate(self, config_bytes) -> Optional[str]:
+        """Return this field's validation problem, if any."""
+        if self._private:
+            return None
+        try:
+            raw = self.get_raw_value(config_bytes)
+            self._check_raw_value(raw)
+            self._decode(raw)
+        except (TypeError, ValueError) as exc:
+            return str(exc) or f"{self.name} at index {self.index} is invalid"
+        return None
 
     def _check_writable(self):
-        if self._config_bytes is None:
-            raise AttributeError("Set values on cfg.entries, not the spec class")
         if not self.writable:
             raise ValueError(f"{self.name} is read-only. {self.description}".strip())
 
@@ -130,7 +230,7 @@ class BaseConfigEntry:
         elif not isinstance(value, numbers.Integral):
             raise TypeError(f"{self.name} takes a whole number, got {value!r}")
 
-    def _store(self, value):
+    def _store(self, config_bytes, value):
         self._check_raw_value(value)
         # Pack first... pack_into() can zero out the setting even when packing fails.
         try:
@@ -139,16 +239,28 @@ class BaseConfigEntry:
             raise ValueError(
                 f"{self.name}={value} doesn't fit in {self.size} byte(s): {e}"
             ) from None
-        self._config_bytes[self.index : self.index + self.size] = raw
+        # A definition can also be used on its own. A short buffer must never
+        # grow by silently appending this setting at the wrong offset.
+        memoryview(config_bytes)[self.index : self.index + self.size] = raw
 
     def __repr__(self):
-        """Show the value and its definition when exploring a meter interactively."""
+        """Describe the definition without a configuration image."""
+        return self._format_repr()
+
+    def _format_repr(self, entry=None):
+        if self._private:
+            return ""
+        label = type(self).__name__
         fields = {"name": self.name}
-        if self._config_bytes is not None:
-            raw = self.raw_value
-            fields["value"] = self._decode(raw)
+        if entry is not None:
+            fields["definition"] = label
+            label = type(entry).__name__
+            fields["value"] = entry.value
             if not self.type_.endswith("s"):
-                fields["raw_value"] = raw
+                fields["raw_value"] = entry.raw_value
+            problem = entry.problem
+            if problem:
+                fields["problem"] = problem
         for key in self._details:
             detail = getattr(self, key)
             fields[key] = dict(detail) if isinstance(detail, MappingProxyType) else detail
@@ -160,7 +272,7 @@ class BaseConfigEntry:
             description=self.description,
         )
         lines = ",\n".join(f"    {key}={value!r}" for key, value in fields.items())
-        return f"{type(self).__name__}(\n{lines}\n)"
+        return f"{label}(\n{lines}\n)"
 
 
 class ConfigEntryRange(BaseConfigEntry):
@@ -256,8 +368,8 @@ class ConfigEntryDateTime(BaseConfigEntry):
     Six binary bytes for year, month, day, hour, minute and second.
 
     The saved history timestamp has no time zone. Empty or malformed dates
-    decode to None. Use raw_value to inspect the original six bytes and
-    ConfigManager.validate() to distinguish malformed dates from empty ones.
+    decode to None. Use raw_value to inspect the six bytes and entry.problem
+    to distinguish malformed dates from empty ones.
     """
 
     _details = ("year_offset",)
@@ -350,24 +462,10 @@ class ConfigEntryTextUnwise(ConfigEntryText):
         """Reserve the bytes, even when writable=True was passed by mistake."""
         super().__init__(index, type_, description, writable=False, encoding=encoding)
 
-    @property
-    def value(self):
+    def get_value(self, config_bytes):
         """Never even decode these bytes."""
         return ""
 
-    @value.setter
-    def value(self, value):
-        raise ValueError(f"{self.name} is read-only")
-
-    def _read_raw(self, data):
+    def get_raw_value(self, config_bytes):
+        """Refuse raw access even through the definition."""
         raise AttributeError(f"{self.name} does not support raw access")
-
-    def __dir__(self):
-        """Don't suggest raw access when exploring private fields."""
-        return [key for key in super().__dir__() if key != "raw_value"]
-
-    def __str__(self):
-        """Don't display private entries."""
-        return ""
-
-    __repr__ = __str__

@@ -14,8 +14,18 @@ _Spec = TypeVar("_Spec", bound=BaseConfigSpec)
 _WRITE_TESTED = set()
 
 
+def _snapshot(config_bytes):
+    # bytes(256) is valid Python, but an integer isn't a GETCFG reply.
+    if not isinstance(config_bytes, (bytes, bytearray)):
+        raise TypeError("config_bytes must be bytes or a bytearray from <GETCFG>>")
+    return bytes(config_bytes)
+
+
 class ConfigManager(Generic[_Spec]):
     """Own the original bytes and a working copy shared by all bound entries."""
+
+    # IPython can complete cfg.entries.<TAB> without evaluating a property.
+    entries: _Spec
 
     def __init__(
         self,
@@ -41,8 +51,7 @@ class ConfigManager(Generic[_Spec]):
         Only the layout and buffer size are checked here. Use validate() to
         check every stored value or explore settings lazily via entries.
         """
-        if not isinstance(config_bytes, (bytes, bytearray)):
-            raise TypeError("config_bytes must be bytes or a bytearray from <GETCFG>>")
+        original = _snapshot(config_bytes)
         if not isinstance(version, str):
             raise TypeError("version must be the string from <GETVER>>")
 
@@ -57,9 +66,21 @@ class ConfigManager(Generic[_Spec]):
             raise TypeError("spec must be a BaseConfigSpec subclass")
 
         self._version = version
-        self._original_config_bytes = bytes(config_bytes)
-        self._config_bytes = bytearray(self._original_config_bytes)
-        self._entries = spec(self._config_bytes)
+        self._original_config_bytes = original
+        self._config_bytes = bytearray(original)
+        self.entries = spec(self._config_bytes)
+
+    def __setattr__(self, name, value):
+        """Keep entries bound to this manager's working buffer."""
+        if name == "entries" and name in vars(self):
+            raise AttributeError("entries is read-only")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        """Prevent detaching the settings from this manager."""
+        if name == "entries":
+            raise AttributeError("entries is read-only")
+        super().__delattr__(name)
 
     @property
     def version(self) -> str:
@@ -67,14 +88,9 @@ class ConfigManager(Generic[_Spec]):
         return self._version
 
     @property
-    def entries(self) -> _Spec:
-        """The settings on this meter. Try cfg.entries.<TAB>."""
-        return self._entries
-
-    @property
     def spec(self) -> Type[_Spec]:
         """The layout class, useful for inspecting definitions without reading values."""
-        return type(self._entries)
+        return type(self.entries)
 
     @property
     def original_config_bytes(self) -> bytes:
@@ -89,37 +105,67 @@ class ConfigManager(Generic[_Spec]):
         """Discard all changes. References to entries still see the same buffer."""
         self._config_bytes[:] = self.original_config_bytes
 
+    def replace_config_bytes(self, config_bytes: Union[bytes, bytearray]) -> None:
+        """
+        Accept a fresh GETCFG from the same firmware and discard pending edits.
+
+        The new image becomes the baseline for reset() and get_changes(). The
+        caller checks the firmware and decides whether to discard edits. Use a
+        new manager for a different layout, even if the image size is the same.
+        """
+        original = _snapshot(config_bytes)
+        if len(original) != self.spec.size:
+            raise ValueError(
+                f"{self.spec.__name__} expects {self.spec.size} bytes, got {len(original)}"
+            )
+        # Keep the bytearray referenced by the spec and any already bound entries.
+        self._config_bytes[:] = original
+        self._original_config_bytes = original
+
     def has_changes(self) -> bool:
         """Compare the entire image without decoding a single setting."""
         return self._config_bytes != self.original_config_bytes
 
-    def get_changes(self) -> dict:
-        """Map each changed setting to its (original, current) decoded values."""
-        changes = {}
-        for name, field in self.spec._entries.items():
-            if field._private:
-                continue
-            start, end = field.index, field.index + field.size
-            if self._config_bytes[start:end] == self.original_config_bytes[start:end]:
-                continue
-            old = field._decode(field._read_raw(self.original_config_bytes))
-            changes[name] = (old, getattr(self.entries, name).value)
-        return changes
-
-    def to_dict(self) -> dict:
-        """Get decoded values in byte order. Private settings are blank."""
-        return {name: getattr(self.entries, name).value for name in self.spec._entries}
-
-    def validate(self) -> list:
-        """Return all problems with stored codes and ranges. An empty list means OK."""
-        problems = []
+    def _changed_fields(self):
+        # Compare the stored bytes first. Two undocumented codes can both decode to None.
         for field in self.spec._entries.values():
             if field._private:
                 continue
-            try:
-                field._check_raw_value(field._read_raw(self._config_bytes))
-            except (TypeError, ValueError) as e:
-                problems.append(str(e))
+            start, end = field.index, field.index + field.size
+            if self._config_bytes[start:end] != self.original_config_bytes[start:end]:
+                yield field
+
+    def get_changes(self) -> dict:
+        """Map each changed setting to its (original, current) decoded values."""
+        return {
+            field.name: (
+                field.get_value(self.original_config_bytes),
+                field.get_value(self._config_bytes),
+            )
+            for field in self._changed_fields()
+        }
+
+    def to_dict(self) -> dict:
+        """Get decoded values in byte order. Private settings are blank."""
+        return {
+            name: field.get_value(self._config_bytes)
+            for name, field in self.spec._entries.items()
+        }
+
+    def validate(self) -> list:
+        """Return all problems with stored codes and ranges. An empty list means OK."""
+        return self._validate(self.spec._entries.values())
+
+    def validate_changes(self) -> list:
+        """Check only edited settings, ignoring problems in untouched firmware data."""
+        return self._validate(self._changed_fields())
+
+    def _validate(self, fields):
+        problems = []
+        for field in fields:
+            problem = field.validate(self._config_bytes)
+            if problem is not None:
+                problems.append(problem)
         return problems
 
     def check_before_write(self, version: str, force: bool = False) -> None:
@@ -160,7 +206,7 @@ class ConfigManager(Generic[_Spec]):
 
     def __str__(self):
         """Show settings and mark edits with an asterisk."""
-        changes = self.get_changes()
+        changes = {field.name for field in self._changed_fields()}
         lines = [
             f"{self.version} config ({self.spec.__name__}, {self.spec.size} bytes)",
             f"{'Name':<31} {'Value':<22} {'Raw':<12} {'Writable':<8} Description",
@@ -168,9 +214,8 @@ class ConfigManager(Generic[_Spec]):
         for name, field in self.spec._entries.items():
             if field._private:
                 continue
-            entry = getattr(self.entries, name)
-            raw = entry.raw_value
-            value = entry._decode(raw)
+            raw = field.get_raw_value(self._config_bytes)
+            value = field.get_value(self._config_bytes)
             if value is None:
                 value = "unknown"
             elif isinstance(value, float):
@@ -179,12 +224,12 @@ class ConfigManager(Generic[_Spec]):
                 raw = value
             if isinstance(raw, bytes):
                 raw = ""  # Don't fill the screen with NUL padding.
-            writable = "yes" if entry.writable else "no"
+            writable = "yes" if field.writable else "no"
             if name in changes:
                 name = f"{name} *"
             lines.append(
                 f"{name:<31} {value!s:<22} {raw!s:<12} {writable:<8} "
-                f"{entry.description}".rstrip()
+                f"{field.description}".rstrip()
             )
         if changes:
             lines.append("* changed, not written to the device")

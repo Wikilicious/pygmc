@@ -7,7 +7,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from unittest.mock import patch
 
-from pygmc.config import ConfigEntryDateTime, ConfigManager
+from pygmc.config import (
+    BoundConfigEntry,
+    ConfigEntryBool,
+    ConfigEntryDateTime,
+    ConfigManager,
+)
 
 from . import runner, settings
 from .link import ObservedConnection, StopRunError
@@ -23,6 +28,111 @@ def _run(peer, *options):
     with patch.object(runner, "_open", return_value=peer), redirect_stdout(io.StringIO()):
         rc = runner.execute(args, runner.select(args), runner.Report(file, False))
     return rc, [json.loads(line) for line in file.getvalue().splitlines()]
+
+
+class ConfigManagerTests(unittest.TestCase):
+    """Exercise the same configuration API used by the hardware checks."""
+
+    def _meter(self):
+        peer = SimulatedSerial("300s", 57600, 5)
+        peer.image[1:3] = b"\x00\x00"  # Start with alarm and speaker off.
+        return peer
+
+    def test_binding(self):
+        """Share a definition across meters without sharing edits or binding eagerly."""
+        peer = self._meter()
+        first = ConfigManager(peer.image, peer.version)
+        second = ConfigManager(peer.image, peer.version)
+        with patch.object(ConfigEntryBool, "_decode", side_effect=AssertionError):
+            self.assertIn("speaker", dir(first.entries))
+            self.assertFalse(first.entries._bound_entries)
+            speaker = first.entries.speaker
+            self.assertIs(speaker.definition, first.spec.speaker)
+            self.assertIs(speaker.definition, second.entries.speaker.definition)
+            self.assertIsNot(speaker, second.entries.speaker)
+            self.assertEqual(speaker.index, 2)
+            self.assertEqual(speaker.raw_value, 0)
+            self.assertEqual(first.validate_changes(), [])
+        speaker.value = True
+        self.assertTrue(speaker.value)
+        self.assertFalse(second.entries.speaker.value)
+        self.assertEqual(first.get_changes(), {"speaker": (False, True)})
+        self.assertEqual(second.get_changes(), {})
+        self.assertIn("true_value=", repr(speaker))
+        with self.assertRaises(AttributeError):
+            speaker.definition.index = 4
+
+    def test_changed_fields(self):
+        """An invalid saved timestamp must not interfere with an unrelated edit."""
+        peer = self._meter()
+        peer.image[72:78] = bytes([23, 2, 29, 1, 2, 3])
+        cfg = ConfigManager(peer.image, peer.version)
+        stamp = cfg.entries.datetime
+        self.assertFalse(stamp.is_valid)
+        self.assertEqual(cfg.validate(), [stamp.problem])
+        self.assertIn(stamp.problem, repr(stamp))
+        cfg.entries.speaker.value = True
+        with patch.object(ConfigEntryDateTime, "_decode", side_effect=AssertionError):
+            self.assertEqual(cfg.validate_changes(), [])
+            self.assertEqual(cfg.get_changes(), {"speaker": (False, True)})
+        # Simulate damaged working bytes. Both setters reject this code.
+        cfg._config_bytes[2] = 7
+        speaker = cfg.entries.speaker
+        self.assertIsNone(speaker.value)
+        self.assertEqual(speaker.raw_value, 7)
+        self.assertFalse(speaker.is_valid)
+        self.assertEqual(cfg.validate_changes(), [speaker.problem])
+        cfg.reset()
+        self.assertTrue(speaker.is_valid)
+        self.assertEqual(cfg.validate_changes(), [])
+
+    def test_replace_config_bytes(self):
+        """Replacing the baseline preserves references and takes an independent copy."""
+        peer = self._meter()
+        cfg = ConfigManager(peer.image, peer.version)
+        speaker = cfg.entries.speaker
+        cfg.entries.alarm.value = True
+        old, edited = cfg.original_config_bytes, cfg.get_bytes()
+        for invalid, error in (
+            (256, TypeError),
+            (old[:-1], ValueError),
+            (old + b"!", ValueError),
+        ):
+            with self.assertRaises(error):
+                cfg.replace_config_bytes(invalid)
+            self.assertEqual((cfg.original_config_bytes, cfg.get_bytes()), (old, edited))
+        peer.image[2] = 1
+        cfg.replace_config_bytes(peer.image)
+        peer.image[2] = 0
+        self.assertIs(speaker, cfg.entries.speaker)
+        self.assertTrue(speaker.value)
+        self.assertFalse(cfg.entries.alarm.value)
+        self.assertFalse(cfg.has_changes())
+        speaker.raw_value = 0
+        self.assertEqual(cfg.get_changes(), {"speaker": (True, False)})
+        cfg.reset()
+        self.assertTrue(speaker.value)
+
+    def test_private_entry(self):
+        """Private fields stay blank through the definition and the bound view."""
+        peer = SimulatedSerial("500", 115200, 5)
+        cfg = ConfigManager(peer.image, peer.version)
+        password = cfg.entries.password
+        secret = b"synthetic-secret"
+        peer.image[password.index : password.index + len(secret)] = secret
+        cfg.replace_config_bytes(peer.image)
+        self.assertEqual(password.value, "")
+        self.assertEqual(cfg.to_dict()["password"], "")
+        self.assertNotIn("raw_value", dir(password))
+        self.assertFalse(hasattr(password, "raw_value"))
+        self.assertEqual(repr(password), "")
+        self.assertEqual(repr(password.definition), "")
+        self.assertNotIn(secret.decode(), str(cfg))
+        with self.assertRaises(AttributeError):
+            password.definition.get_raw_value(cfg.original_config_bytes)
+        with self.assertRaises(ValueError):
+            password.value = "new"
+        self.assertFalse(cfg.has_changes())
 
 
 class RunnerTests(unittest.TestCase):
@@ -45,7 +155,8 @@ class RunnerTests(unittest.TestCase):
                 peer.image[index : index + 6] = stamp
                 after = ConfigManager(peer.image, peer.version)
                 entry = after.entries.datetime
-                self.assertIsInstance(entry, ConfigEntryDateTime)
+                self.assertIsInstance(entry, BoundConfigEntry)
+                self.assertIsInstance(entry.definition, ConfigEntryDateTime)
                 self.assertFalse(entry.writable)
                 self.assertEqual(entry.raw_value, stamp)
                 self.assertEqual(entry.value, datetime(2024, 2, 29, 23, 59, 58))

@@ -27,7 +27,11 @@ def menu(meter, name):
     """Ask for the visible setting before showing PyGMC's interpretation."""
     cfg = meter.config()
     entry = getattr(cfg.entries, name, None)
-    if not isinstance(entry, ConfigEntryBool) or entry.value is None:
+    if (
+        entry is None
+        or not isinstance(entry.definition, ConfigEntryBool)
+        or entry.value is None
+    ):
         raise UnsupportedError(f"No recognized {name} setting.")
     label = {"led": "count LED", "speaker": "speaker"}[name]
     observed = _observe(meter, f"Without changing it, what is the {label} menu setting?")

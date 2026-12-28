@@ -75,7 +75,7 @@ def _calendar_check(raw, year_offset):
 
 def _timestamp(meter, cfg):
     """Check documented locations and flag only the tentative S2 interpretation."""
-    if not isinstance(getattr(cfg.entries, "datetime", None), ConfigEntryDateTime):
+    if not isinstance(getattr(cfg.spec, "datetime", None), ConfigEntryDateTime):
         return False
     # GMC-300S Re 1.03 has a history timestamp at 70. The Re 1.14 dump
     # suggests two more settings there. Compare both hypotheses on one image.
@@ -86,7 +86,7 @@ def _timestamp(meter, cfg):
     selected_state = None
     for spec in layouts:
         field = spec.datetime
-        raw = field._read_raw(cfg.original_config_bytes)
+        raw = field.get_raw_value(cfg.original_config_bytes)
         state, bad = _calendar_check(raw, field.year_offset)
         meter.report.event(
             "history_timestamp",
@@ -116,28 +116,23 @@ def fields(meter):
     for name in dir(cfg.entries):
         entry = getattr(cfg.entries, name)
         tentative = False
-        try:
-            if entry._private:
-                ok = (
-                    entry.value == str(entry) == repr(entry) == ""
-                    and not hasattr(entry, "raw_value")
-                    and not entry.writable
-                )
-            else:
-                entry._check_raw_value(entry.raw_value)
-                # A valid empty timestamp has no decoded value.
-                ok = entry.value is not None or isinstance(entry, ConfigEntryDateTime)
-        except (ValueError, TypeError, AttributeError) as exc:
-            ok = False
+        if entry.definition._private:
+            ok = (
+                entry.value == str(entry) == repr(entry) == ""
+                and not hasattr(entry, "raw_value")
+                and not entry.writable
+            )
+        else:
+            problem = entry.problem
+            # A valid empty timestamp has no decoded value.
+            ok = problem is None and (
+                entry.value is not None
+                or isinstance(entry.definition, ConfigEntryDateTime)
+            )
             # Keep the actual decoder verdict. Only the matching manager issue
             # is explained by this hypothesis. Never print the exception text.
-            if (
-                name == "datetime"
-                and tentative_invalid
-                and isinstance(exc, ValueError)
-                and str(exc) in problems
-            ):
-                problems.remove(str(exc))
+            if name == "datetime" and tentative_invalid and problem in problems:
+                problems.remove(problem)
                 tentative = True
                 meter.report.warn(
                     "tentative_history_timestamp",
@@ -225,14 +220,15 @@ def stability(meter):
 
 
 def _alternative(entry):
-    if isinstance(entry, ConfigEntryEnum):
+    field = entry.definition
+    if isinstance(field, ConfigEntryEnum):
         return next(
-            (k, v) for k, v in entry.value_to_meaning.items() if k != entry.raw_value
+            (k, v) for k, v in field.value_to_meaning.items() if k != entry.raw_value
         )
-    if isinstance(entry, ConfigEntryText):
+    if isinstance(field, ConfigEntryText):
         value = "X" if entry.value != "X" else "Y"
-        return value.encode(entry.encoding), value
-    minimum = getattr(entry, "min_value", None) or 0
+        return value.encode(field.encoding), value
+    minimum = getattr(field, "min_value", None) or 0
     number = minimum if minimum != entry.raw_value else minimum + 1
     return number, number
 
@@ -278,21 +274,22 @@ def guards(meter):
     attempts = 0
     for name in dir(cfg.entries):
         entry = getattr(cfg.entries, name)
+        field = entry.definition
         raw = [None]
         decoded = [None]
         if not entry.writable:
             decoded.append(entry.value)
-            if not entry._private:
+            if not field._private:
                 raw.append(entry.raw_value)
-        elif isinstance(entry, ConfigEntryEnum):
-            raw.extend([-1, max(entry.value_to_meaning) + 1])
-        elif isinstance(entry, ConfigEntryRange):
+        elif isinstance(field, ConfigEntryEnum):
+            raw.extend([-1, max(field.value_to_meaning) + 1])
+        elif isinstance(field, ConfigEntryRange):
             raw.extend([math.nan, math.inf])
-            if entry.min_value is not None:
-                raw.append(entry.min_value - 1)
-            if entry.max_value is not None:
-                raw.append(entry.max_value + 1)
-        elif isinstance(entry, ConfigEntryText):
+            if field.min_value is not None:
+                raw.append(field.min_value - 1)
+            if field.max_value is not None:
+                raw.append(field.max_value + 1)
+        elif isinstance(field, ConfigEntryText):
             raw.append(b"x" * (entry.size + 1))
             decoded.append("bad\0text")
         else:
