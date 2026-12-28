@@ -116,7 +116,7 @@ def fields(meter):
     for name in dir(cfg.entries):
         entry = getattr(cfg.entries, name)
         tentative = False
-        if entry.definition._private:
+        if entry.is_private:
             ok = (
                 entry.value == str(entry) == repr(entry) == ""
                 and not hasattr(entry, "raw_value")
@@ -279,7 +279,7 @@ def guards(meter):
         decoded = [None]
         if not entry.writable:
             decoded.append(entry.value)
-            if not field._private:
+            if not entry.is_private:
                 raw.append(entry.raw_value)
         elif isinstance(field, ConfigEntryEnum):
             raw.extend([-1, max(field.value_to_meaning) + 1])

@@ -86,7 +86,7 @@ def config(meter):
     edges = sorted(
         {
             pos
-            for field in cfg.spec._entries.values()
+            for field in cfg.spec.definitions.values()
             for pos in (field.index, field.index + field.size - 1)
         }
     )
@@ -129,7 +129,7 @@ def config(meter):
         # Compare fields by storage range. NaNs need special handling since NaN != NaN.
         changed = [
             name
-            for name, field in cfg.spec._entries.items()
+            for name, field in cfg.spec.definitions.items()
             if not field.index <= offset < field.index + field.size
             and decoded[name] != baseline[name]
             and not (isinstance(baseline[name], float) and math.isnan(baseline[name]))
@@ -140,7 +140,7 @@ def config(meter):
             True,
             mutated.get_bytes() == bytes(buf)
             and not mutated.has_changes()
-            and len(decoded) == len(cfg.spec._entries),
+            and len(decoded) == len(cfg.spec.definitions),
             validation_problems=len(problems),
         )
     meter.expect("Original preserved", True, cfg.get_bytes() == original)

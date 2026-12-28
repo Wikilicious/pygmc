@@ -128,8 +128,8 @@ class ConfigManager(Generic[_Spec]):
 
     def _changed_fields(self):
         # Compare the stored bytes first. Two undocumented codes can both decode to None.
-        for field in self.spec._entries.values():
-            if field._private:
+        for field in self.spec.definitions.values():
+            if field.is_private:
                 continue
             start, end = field.index, field.index + field.size
             if self._config_bytes[start:end] != self.original_config_bytes[start:end]:
@@ -149,12 +149,12 @@ class ConfigManager(Generic[_Spec]):
         """Get decoded values in byte order. Private settings are blank."""
         return {
             name: field.get_value(self._config_bytes)
-            for name, field in self.spec._entries.items()
+            for name, field in self.spec.definitions.items()
         }
 
     def validate(self) -> list:
         """Return all problems with stored codes and ranges. An empty list means OK."""
-        return self._validate(self.spec._entries.values())
+        return self._validate(self.spec.definitions.values())
 
     def validate_changes(self) -> list:
         """Check only edited settings, ignoring problems in untouched firmware data."""
@@ -211,8 +211,8 @@ class ConfigManager(Generic[_Spec]):
             f"{self.version} config ({self.spec.__name__}, {self.spec.size} bytes)",
             f"{'Name':<31} {'Value':<22} {'Raw':<12} {'Writable':<8} Description",
         ]
-        for name, field in self.spec._entries.items():
-            if field._private:
+        for name, field in self.spec.definitions.items():
+            if field.is_private:
                 continue
             raw = field.get_raw_value(self._config_bytes)
             value = field.get_value(self._config_bytes)
@@ -239,6 +239,6 @@ class ConfigManager(Generic[_Spec]):
         """Summarize the config without binding or decoding any fields."""
         return (
             f"ConfigManager(version={self.version!r}, spec={self.spec.__name__}, "
-            f"size={self.spec.size}, entries={len(self.spec._entries)}, "
+            f"size={self.spec.size}, entries={len(self.spec.definitions)}, "
             f"has_changes={self.has_changes()})"
         )

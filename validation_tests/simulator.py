@@ -35,7 +35,7 @@ class SimulatedSerial:
         self.is_open = True
         spec = LAYOUTS[layout]
         self.image = bytearray(spec.size)
-        for name, field in spec._entries.items():
+        for name, field in spec.definitions.items():
             if name.startswith(("calibration_cpm_", "calibration_dose_rate_")):
                 value = int(name[-1])
             elif isinstance(field, ConfigEntryEnum):

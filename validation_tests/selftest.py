@@ -48,6 +48,8 @@ class ConfigManagerTests(unittest.TestCase):
             self.assertFalse(first.entries._bound_entries)
             speaker = first.entries.speaker
             self.assertIs(speaker.definition, first.spec.speaker)
+            self.assertIs(speaker.definition, first.spec.definitions["speaker"])
+            self.assertFalse(speaker.is_private)
             self.assertIs(speaker.definition, second.entries.speaker.definition)
             self.assertIsNot(speaker, second.entries.speaker)
             self.assertEqual(speaker.index, 2)
@@ -118,6 +120,8 @@ class ConfigManagerTests(unittest.TestCase):
         peer = SimulatedSerial("500", 115200, 5)
         cfg = ConfigManager(peer.image, peer.version)
         password = cfg.entries.password
+        self.assertTrue(cfg.spec.definitions["password"].is_private)
+        self.assertTrue(password.is_private)
         secret = b"synthetic-secret"
         peer.image[password.index : password.index + len(secret)] = secret
         cfg.replace_config_bytes(peer.image)

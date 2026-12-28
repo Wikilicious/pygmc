@@ -65,6 +65,11 @@ class BoundConfigEntry(Generic[_Entry]):
         return self.definition.writable
 
     @property
+    def is_private(self) -> bool:
+        """Whether this setting contains potentially sensitive information."""
+        return self.definition.is_private
+
+    @property
     def value(self):
         """Decoded setting. An unknown enum or flag code gives None."""
         return self.definition.get_value(self._config_bytes)
@@ -95,7 +100,7 @@ class BoundConfigEntry(Generic[_Entry]):
     def __dir__(self):
         """Keep raw access out of tab completion for private settings."""
         names = super().__dir__()
-        if self.definition._private:
+        if self.is_private:
             names.remove("raw_value")
         return names
 
@@ -109,7 +114,7 @@ class BaseConfigEntry:
 
     name = None
     _details = ()
-    _private = False
+    is_private = False
 
     def __init__(self, index, type_, description="", writable=False):
         """
@@ -199,7 +204,7 @@ class BaseConfigEntry:
 
     def validate(self, config_bytes) -> Optional[str]:
         """Return this field's validation problem, if any."""
-        if self._private:
+        if self.is_private:
             return None
         try:
             raw = self.get_raw_value(config_bytes)
@@ -248,7 +253,7 @@ class BaseConfigEntry:
         return self._format_repr()
 
     def _format_repr(self, entry=None):
-        if self._private:
+        if self.is_private:
             return ""
         label = type(self).__name__
         fields = {"name": self.name}
@@ -456,7 +461,7 @@ class ConfigEntryText(BaseConfigEntry):
 class ConfigEntryTextUnwise(ConfigEntryText):
     """It would be unwise to print a Wi-Fi password in a bug report."""
 
-    _private = True
+    is_private = True
 
     def __init__(self, index, type_, description="", writable=False, *, encoding="utf-8"):
         """Reserve the bytes, even when writable=True was passed by mistake."""

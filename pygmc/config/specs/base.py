@@ -10,7 +10,7 @@ class BaseConfigSpec:
 
     size = None
     layout_id = None
-    _entries = MappingProxyType({})
+    definitions = MappingProxyType({})
 
     def __init_subclass__(cls):
         """Catch overlapping fields and incorrect offsets when declaring the layout."""
@@ -37,7 +37,7 @@ class BaseConfigSpec:
                     f"{cls.__name__}: {field.name} doesn't fit in {cls.size} bytes"
                 )
             previous = field
-        cls._entries = MappingProxyType(entries)
+        cls.definitions = MappingProxyType(entries)
 
     def __init__(self, config_bytes):
         """Share the manager's mutable buffer. No entries are read here."""
@@ -52,11 +52,11 @@ class BaseConfigSpec:
 
     def __dir__(self):
         """Tab completion should show just this meter's settings."""
-        return list(self._entries)
+        return list(self.definitions)
 
     def __setattr__(self, name, value):
         """A typo shouldn't silently create a new setting."""
-        if name not in self._entries:
+        if name not in self.definitions:
             raise AttributeError(f"{type(self).__name__} has no setting {name!r}")
         # Let the descriptor explain how to set the value instead.
         object.__setattr__(self, name, value)
