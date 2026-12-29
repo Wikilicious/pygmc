@@ -69,7 +69,7 @@ class ConfigManagerTests(unittest.TestCase):
         peer = self._meter()
         peer.image[72:78] = bytes([23, 2, 29, 1, 2, 3])
         cfg = ConfigManager(peer.image, peer.version)
-        stamp = cfg.entries.datetime
+        stamp = cfg.entries.saved_datetime
         self.assertFalse(stamp.is_valid)
         self.assertEqual(cfg.validate(), [stamp.problem])
         self.assertIn(stamp.problem, repr(stamp))
@@ -87,6 +87,33 @@ class ConfigManagerTests(unittest.TestCase):
         cfg.reset()
         self.assertTrue(speaker.is_valid)
         self.assertEqual(cfg.validate_changes(), [])
+
+    def test_requires_erase(self):
+        """Check bits against the last GETCFG, including edits to multi-byte values."""
+        for profile, baudrate in (("300s", 57600), ("500", 115200)):
+            with self.subTest(profile=profile):
+                peer = SimulatedSerial(profile, baudrate, 5)
+                peer.image[1] = 0  # Alarm off.
+                peer.image[8:10] = (10).to_bytes(2, "big")
+                cfg = ConfigManager(peer.image, peer.version)
+                cpm = cfg.entries.calibration_cpm_1
+                self.assertFalse(cfg.requires_erase())
+
+                cpm.value = 9  # Smaller, but 1010 -> 1001 sets the lowest bit.
+                self.assertTrue(cfg.requires_erase())
+                cpm.value = 8  # 1010 -> 1000 only clears a bit.
+                self.assertFalse(cfg.requires_erase())
+                cfg.entries.alarm.value = True
+                self.assertTrue(cfg.requires_erase())
+                cfg.reset()
+                self.assertFalse(cfg.requires_erase())
+
+                cpm.value = 0x010A  # Only the high byte changes.
+                self.assertTrue(cfg.requires_erase())
+                cfg.replace_config_bytes(cfg.get_bytes())
+                self.assertFalse(cfg.requires_erase())
+                cpm.value = 10
+                self.assertFalse(cfg.requires_erase())
 
     def test_replace_config_bytes(self):
         """Replacing the baseline preserves references and takes an independent copy."""
@@ -142,7 +169,7 @@ class ConfigManagerTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     """Exercise the runner with synthetic serial peers."""
 
-    def test_history_datetime(self):
+    def test_saved_datetime(self):
         """Check all six offsets and keep timestamp changes out of stability failures."""
         stamp = bytes([24, 2, 29, 23, 59, 58])
         for profile, index in (
@@ -158,20 +185,21 @@ class RunnerTests(unittest.TestCase):
                 before = ConfigManager(peer.image, peer.version)
                 peer.image[index : index + 6] = stamp
                 after = ConfigManager(peer.image, peer.version)
-                entry = after.entries.datetime
+                entry = after.entries.saved_datetime
                 self.assertIsInstance(entry, BoundConfigEntry)
                 self.assertIsInstance(entry.definition, ConfigEntryDateTime)
                 self.assertFalse(entry.writable)
                 self.assertEqual(entry.raw_value, stamp)
                 self.assertEqual(entry.value, datetime(2024, 2, 29, 23, 59, 58))
-                self.assertEqual(after.to_dict()["datetime"], entry.value)
+                self.assertEqual(after.to_dict()["saved_datetime"], entry.value)
+                self.assertNotIn("datetime", dir(after.entries))
                 self.assertEqual(after.validate(), [])
                 self.assertEqual(
                     settings.differences(before, after),
                     {"volatile": list(range(index, index + 6)), "other": []},
                 )
 
-    def test_unset_and_invalid_datetime(self):
+    def test_unset_and_invalid_saved_datetime(self):
         """An erased date is empty. A malformed calendar date is a validation issue."""
         for raw, valid in (
             (bytes(6), True),
@@ -182,8 +210,8 @@ class RunnerTests(unittest.TestCase):
                 peer = SimulatedSerial("300s-early", 57600, 5)
                 peer.image[70:76] = raw
                 cfg = ConfigManager(peer.image, peer.version)
-                self.assertIsNone(cfg.entries.datetime.value)
-                self.assertEqual(cfg.entries.datetime.raw_value, raw)
+                self.assertIsNone(cfg.entries.saved_datetime.value)
+                self.assertEqual(cfg.entries.saved_datetime.raw_value, raw)
                 self.assertEqual(bool(cfg.validate()), not valid)
                 rc, _ = _run(peer, "--check", "config.fields")
                 self.assertEqual(rc, 0 if valid else 1)

@@ -109,9 +109,10 @@ class ConfigManager(Generic[_Spec]):
         """
         Accept a fresh GETCFG from the same firmware and discard pending edits.
 
-        The new image becomes the baseline for reset() and get_changes(). The
-        caller checks the firmware and decides whether to discard edits. Use a
-        new manager for a different layout, even if the image size is the same.
+        The new image becomes the baseline for reset(), get_changes() and
+        requires_erase(). The caller checks the firmware and decides whether
+        to discard edits. Use a new manager for a different layout, even if
+        the image size is the same.
         """
         original = _snapshot(config_bytes)
         if len(original) != self.spec.size:
@@ -125,6 +126,30 @@ class ConfigManager(Generic[_Spec]):
     def has_changes(self) -> bool:
         """Compare the entire image without decoding a single setting."""
         return self._config_bytes != self.original_config_bytes
+
+    def requires_erase(self) -> bool:
+        """
+        Predict whether the pending changes need an erase before WCFG.
+
+        Return True if any bit is 0 in the original GETCFG image and 1 in
+        the working copy. Return False if the images match or the edits
+        only clear bits. This check sends no commands.
+
+        Notes
+        -----
+        `GQ-RFC1801 section 9 <https://www.gqelectronicsllc.com/download/GQ-RFC1801.txt>`_
+        says changing a byte from 0 to 1 requires an erase. WCFG writes one
+        byte at a time. PyGMC interprets the restriction as applying to each
+        bit in that byte, consistent with NOR flash programming.
+
+        GQ-RFC1201 omits this restriction. Our GMC-300S Re 1.14 observations
+        support the bit-level interpretation. Other firmware may impose
+        additional write restrictions.
+        """
+        # new & ~old leaves just the bits that would go from 0 to 1.
+        return any(
+            new & ~old for old, new in zip(self.original_config_bytes, self._config_bytes)
+        )
 
     def _changed_fields(self):
         # Compare the stored bytes first. Two undocumented codes can both decode to None.

@@ -153,8 +153,8 @@ class ConfigL(Config300):
 
     layout_id = "L"
 
-    # [P-320raw] Inferred from Re 4.26. The timestamp belongs to the saved history.
-    datetime = ConfigEntryDateTime(69, "6s", "Saved history timestamp")
+    # [P-320raw] Inferred from Re 4.26.
+    saved_datetime = ConfigEntryDateTime(69, "6s", "Timestamp saved by firmware")
 
 
 class ConfigS1(Config300):
@@ -173,7 +173,7 @@ class ConfigS1(Config300):
     fast_estimate_time = BaseConfigEntry(69, "B", "Seconds, 3 = dynamic")
 
     # [GQ10116 #20, GL] GMC-300S Re 1.03. Year 23 means 2023.
-    datetime = ConfigEntryDateTime(70, "6s", "Saved history timestamp")
+    saved_datetime = ConfigEntryDateTime(70, "6s", "Timestamp saved by firmware")
 
 
 class ConfigS2(Config300):
@@ -192,10 +192,11 @@ class ConfigS2(Config300):
     fast_estimate_time = BaseConfigEntry(69, "B", "Seconds, 3 = dynamic")
 
     # [P-Sraw, GQ10116] Signed correction is inferred. GQ's field order puts
-    # the timestamp at 72, but the 1.14 dump doesn't look like a valid date.
+    # Save_DateTimeYear at 72. On GMC-300S Re 1.14 that date was invalid.
+    # We found a valid date at 121, but what the firmware saves there is unknown.
     rtc_offset = BaseConfigEntry(70, "b", "Clock correction")
     alarm_volume = BaseConfigEntry(71, "B")
-    datetime = ConfigEntryDateTime(72, "6s", "Tentative history timestamp")
+    saved_datetime = ConfigEntryDateTime(72, "6s", "Saved timestamp (tentative offset)")
 
 
 class ConfigV5(Config300):
@@ -214,4 +215,4 @@ class ConfigV5(Config300):
     wifi = ConfigEntryBool(163, "B")
 
     # [GQ4948 #22] Six bytes immediately after the Wi-Fi flag.
-    datetime = ConfigEntryDateTime(164, "6s", "Saved history timestamp")
+    saved_datetime = ConfigEntryDateTime(164, "6s", "Timestamp saved by firmware")

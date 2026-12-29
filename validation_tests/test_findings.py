@@ -42,8 +42,8 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(report["checks"]["device.datetime"]["status"], "pass")
         check = report["checks"]["config.fields"]
         self.assertEqual(check["status"], "warn")
-        self.assertFalse(check["fields"]["datetime"]["ok"])
-        self.assertEqual(check["warnings"][0]["target"], "ConfigS2.datetime")
+        self.assertFalse(check["fields"]["saved_datetime"]["ok"])
+        self.assertEqual(check["warnings"][0]["target"], "ConfigS2.saved_datetime")
         earlier, selected = check["history_timestamps"]
         self.assertEqual((earlier["offset"], earlier["state"]), (70, "valid"))
         self.assertEqual((selected["offset"], selected["state"]), (72, "invalid"))

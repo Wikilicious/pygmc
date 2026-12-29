@@ -169,7 +169,7 @@ class ConfigW32(Config500):
     text_status_mode = ConfigEntryEnum(
         263, "B", value_to_meaning={0: "OFF", 1: "ON", 2: "inverted"}
     )
-    datetime = ConfigEntryDateTime(264, "6s", "Saved history timestamp")
+    saved_datetime = ConfigEntryDateTime(264, "6s", "Timestamp saved by firmware")
 
 
 class ConfigW64(Config500):
@@ -215,7 +215,7 @@ class ConfigW64(Config500):
     hv_calibration = BaseConfigEntry(348, "B")
 
     # [P-500raw] Inferred from Re 2.22. W6 reuses byte 379.
-    datetime = ConfigEntryDateTime(374, "6s", "Saved history timestamp")
+    saved_datetime = ConfigEntryDateTime(374, "6s", "Timestamp saved by firmware")
 
 
 class ConfigW6(Config500):

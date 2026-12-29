@@ -372,9 +372,12 @@ class ConfigEntryDateTime(BaseConfigEntry):
     """
     Six binary bytes for year, month, day, hour, minute and second.
 
-    The saved history timestamp has no time zone. Empty or malformed dates
-    decode to None. Use raw_value to inspect the six bytes and entry.problem
-    to distinguish malformed dates from empty ones.
+    The saved_datetime entry groups GQ's Save_DateTimeYear through
+    Save_DateTimeSecond into one timestamp without a time zone. Use
+    device.get_datetime() for the live clock.
+
+    Empty or malformed dates decode to None. Use raw_value to inspect the
+    six bytes and entry.problem to distinguish malformed dates from empty ones.
     """
 
     _details = ("year_offset",)

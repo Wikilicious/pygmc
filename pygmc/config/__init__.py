@@ -11,6 +11,7 @@ Explore a GMC configuration in memory.
     speaker.value = True
     print(cfg.get_changes())
     print(cfg.validate_changes())         # checks just the edited settings
+    print(cfg.requires_erase())           # would WCFG need an erase first?
     cfg.reset()                           # restores all settings, including speaker
     cfg.replace_config_bytes(fresh_bytes)  # new baseline, same speaker reference
 

@@ -144,7 +144,7 @@ assumption about firmware. The report keeps the warning even if another
 problem makes the same check fail. Look at the individual comparisons and
 the warning's `target` when deciding what to investigate.
 
-* `config.fields` checks the saved history timestamp independently of
+* `config.fields` checks `cfg.entries.saved_datetime` independently of
   the live `device.datetime` clock. Automatic S1 and S2 runs examine both
   offsets 70 and 72 in the same image. A valid calendar is only a clue.
   The suite keeps the selected layout. An invalid tentative S2 timestamp

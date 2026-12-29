@@ -21,7 +21,7 @@ VOLATILE = {
     "data_save_address",
     "data_read_address",
     "max_cpm",
-    "datetime",
+    "saved_datetime",
 }
 
 
@@ -75,9 +75,9 @@ def _calendar_check(raw, year_offset):
 
 def _timestamp(meter, cfg):
     """Check documented locations and flag only the tentative S2 interpretation."""
-    if not isinstance(getattr(cfg.spec, "datetime", None), ConfigEntryDateTime):
+    if not isinstance(getattr(cfg.spec, "saved_datetime", None), ConfigEntryDateTime):
         return False
-    # GMC-300S Re 1.03 has a history timestamp at 70. The Re 1.14 dump
+    # GMC-300S Re 1.03 has a saved timestamp at 70. The Re 1.14 dump
     # suggests two more settings there. Compare both hypotheses on one image.
     layouts = (cfg.spec,)
     automatic = cfg.spec is meter.auto_spec
@@ -85,7 +85,7 @@ def _timestamp(meter, cfg):
         layouts = (ConfigS1, ConfigS2)
     selected_state = None
     for spec in layouts:
-        field = spec.datetime
+        field = spec.saved_datetime
         raw = field.get_raw_value(cfg.original_config_bytes)
         state, bad = _calendar_check(raw, field.year_offset)
         meter.report.event(
@@ -101,7 +101,7 @@ def _timestamp(meter, cfg):
     return (
         automatic
         and cfg.spec is ConfigS2
-        and cfg.spec.datetime.index == 72
+        and cfg.spec.saved_datetime.index == 72
         and selected_state == "invalid"
     )
 
@@ -131,13 +131,13 @@ def fields(meter):
             )
             # Keep the actual decoder verdict. Only the matching manager issue
             # is explained by this hypothesis. Never print the exception text.
-            if name == "datetime" and tentative_invalid and problem in problems:
+            if name == "saved_datetime" and tentative_invalid and problem in problems:
                 problems.remove(problem)
                 tentative = True
                 meter.report.warn(
                     "tentative_history_timestamp",
-                    "The tentative S2 history timestamp at offset 72 is invalid.",
-                    "ConfigS2.datetime",
+                    "The tentative S2 saved timestamp at offset 72 is invalid.",
+                    "ConfigS2.saved_datetime",
                 )
         if not ok and not tentative:
             invalid.append(name)
