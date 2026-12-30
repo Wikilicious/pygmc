@@ -99,7 +99,7 @@ class BoundConfigEntry(Generic[_Entry]):
 
     def __dir__(self):
         """Keep raw access out of tab completion for private settings."""
-        names = super().__dir__()
+        names = list(super().__dir__())
         if self.is_private:
             names.remove("raw_value")
         return names

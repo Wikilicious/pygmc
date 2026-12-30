@@ -138,6 +138,7 @@ def test_bound_entries_share_definitions_but_keep_separate_buffers():
     assert speaker is cfg.entries.speaker
     assert speaker is not other.entries.speaker
     assert dir(cfg.entries) == sorted(cfg.spec.definitions)
+    assert "raw_value" in dir(speaker)
 
     speaker.value = True
     assert speaker.raw_value == 1

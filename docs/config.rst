@@ -94,6 +94,8 @@ settings on ``cfg.entries``.
 
 In IPython, try ``cfg.entries.<TAB>`` with either approach. The layout's
 ``__dir__()`` lists the setting names without reading their values.
+On individual entries, ``dir()`` lists ``raw_value`` for public settings
+and omits it for private settings such as ``password``.
 
 How a layout is built
 ~~~~~~~~~~~~~~~~~~~~~
