@@ -259,4 +259,4 @@ class Meter:
         self.link.get_exact(b"<GETCFG>>", size=self.spec.size)
         raw = self.link.reply
         self.expect("GETCFG byte count", self.spec.size, len(raw))
-        return config.ConfigManager(raw, self.version, spec=self.spec)
+        return config.ConfigManager(self.spec, raw)

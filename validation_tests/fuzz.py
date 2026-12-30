@@ -119,11 +119,11 @@ def config(meter):
         )
         if len(buf) != cfg.spec.size:
             try:
-                ConfigManager(buf, cfg.version, cfg.spec)
+                ConfigManager(cfg.spec, buf)
             except ValueError:
                 continue
             raise MismatchError("Wrong-sized image accepted.")
-        mutated = ConfigManager(buf, cfg.version, cfg.spec)
+        mutated = ConfigManager(cfg.spec, buf)
         decoded = mutated.to_dict()
         problems = mutated.validate()
         # Compare fields by storage range. NaNs need special handling since NaN != NaN.

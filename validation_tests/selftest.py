@@ -38,11 +38,26 @@ class ConfigManagerTests(unittest.TestCase):
         peer.image[1:3] = b"\x00\x00"  # Start with alarm and speaker off.
         return peer
 
+    def test_explicit_layout(self):
+        """The layout class and its bytes are sufficient for an offline dump."""
+        peer = self._meter()
+        cfg = ConfigManager(spec=peer.spec, config_bytes=peer.image)
+        self.assertIs(cfg.spec, peer.spec)
+        self.assertIn("spec=ConfigS2", repr(cfg))
+        self.assertTrue(str(cfg).startswith("ConfigS2 config (256 bytes)"))
+        for invalid in (None, peer.version, cfg.entries, object):
+            with self.assertRaisesRegex(TypeError, "BaseConfigSpec"):
+                ConfigManager(invalid, peer.image)
+        with self.assertRaises(TypeError):
+            ConfigManager(peer.spec, 256)
+        with self.assertRaises(ValueError):
+            ConfigManager(peer.spec, peer.image[:-1])
+
     def test_binding(self):
         """Share a definition across meters without sharing edits or binding eagerly."""
         peer = self._meter()
-        first = ConfigManager(peer.image, peer.version)
-        second = ConfigManager(peer.image, peer.version)
+        first = ConfigManager(peer.spec, peer.image)
+        second = ConfigManager(peer.spec, peer.image)
         with patch.object(ConfigEntryBool, "_decode", side_effect=AssertionError):
             self.assertIn("speaker", dir(first.entries))
             self.assertFalse(first.entries._bound_entries)
@@ -68,7 +83,7 @@ class ConfigManagerTests(unittest.TestCase):
         """An invalid saved timestamp must not interfere with an unrelated edit."""
         peer = self._meter()
         peer.image[72:78] = bytes([23, 2, 29, 1, 2, 3])
-        cfg = ConfigManager(peer.image, peer.version)
+        cfg = ConfigManager(peer.spec, peer.image)
         stamp = cfg.entries.saved_datetime
         self.assertFalse(stamp.is_valid)
         self.assertEqual(cfg.validate(), [stamp.problem])
@@ -88,6 +103,67 @@ class ConfigManagerTests(unittest.TestCase):
         self.assertTrue(speaker.is_valid)
         self.assertEqual(cfg.validate_changes(), [])
 
+    def test_prepare_write(self):
+        """Keep independent device changes, including private and unknown bytes."""
+        peer = SimulatedSerial("500", 115200, 5)
+        peer.image[1:3] = b"\x00\x01"
+        cfg = ConfigManager(peer.spec, peer.image)
+        speaker = cfg.entries.speaker
+        speaker.value = False
+        cfg.entries.alarm.value = True
+        original, edited = cfg.original_config_bytes, cfg.get_bytes()
+        self.assertTrue(cfg.requires_erase())
+
+        peer.image[1] = 1  # The device already enabled the alarm.
+        peer.image[40] = 42  # History advanced.
+        peer.image[cfg.spec.password.index] = 65
+        peer.image[-1] = 7  # Unmapped.
+        fresh = bytes(peer.image)
+        with patch.object(ConfigEntryBool, "_decode", side_effect=AssertionError):
+            prepared = cfg.prepare_write(peer.image)
+
+        self.assertEqual(peer.image, fresh)
+        self.assertEqual(prepared.original_config_bytes, fresh)
+        self.assertEqual(prepared.get_changes(), {"speaker": (True, False)})
+        self.assertFalse(prepared.requires_erase())
+        self.assertEqual(prepared.get_bytes(), fresh[:2] + b"\x00" + fresh[3:])
+        prepared.reset()
+        self.assertIs(cfg.entries.speaker, speaker)
+        self.assertEqual((cfg.original_config_bytes, cfg.get_bytes()), (original, edited))
+
+    def test_prepare_write_conflicts(self):
+        """Report all conflicts, even when different bytes of one entry changed."""
+        peer = self._meter()
+        peer.image[8:10] = (100).to_bytes(2, "big")
+        cfg = ConfigManager(peer.spec, peer.image)
+        cfg.entries.speaker.value = True
+        cfg.entries.calibration_cpm_1.value = 101  # Changed the low byte.
+        cfg.entries.calibration_cpm_2.value = 3
+        edited = cfg.get_bytes()
+        peer.image[8] = 1  # Device changed the high byte, making 356 CPM.
+        peer.image[14:16] = (4).to_bytes(2, "big")
+        fresh = bytes(peer.image)
+        with self.assertRaisesRegex(ValueError, "calibration_cpm_1, calibration_cpm_2"):
+            cfg.prepare_write(peer.image)
+        self.assertEqual(peer.image, fresh)
+        self.assertEqual(cfg.get_bytes(), edited)
+
+    def test_prepare_write_no_pending_edits(self):
+        """Reuse an explicit layout and skip edits already present on the device."""
+        peer = self._meter()
+        cfg = ConfigManager(peer.spec, peer.image)
+        peer.image[2] = 1
+        self.assertFalse(cfg.prepare_write(peer.image).has_changes())
+        cfg.entries.speaker.value = True
+        prepared = cfg.prepare_write(bytes(peer.image))
+        self.assertIs(prepared.spec, peer.spec)
+        self.assertFalse(prepared.has_changes())
+        self.assertTrue(cfg.has_changes())
+        with self.assertRaises(ValueError):
+            cfg.prepare_write(peer.image[:-1])
+        with self.assertRaises(TypeError):
+            cfg.prepare_write(256)
+
     def test_requires_erase(self):
         """Check bits against the last GETCFG, including edits to multi-byte values."""
         for profile, baudrate in (("300s", 57600), ("500", 115200)):
@@ -95,7 +171,7 @@ class ConfigManagerTests(unittest.TestCase):
                 peer = SimulatedSerial(profile, baudrate, 5)
                 peer.image[1] = 0  # Alarm off.
                 peer.image[8:10] = (10).to_bytes(2, "big")
-                cfg = ConfigManager(peer.image, peer.version)
+                cfg = ConfigManager(peer.spec, peer.image)
                 cpm = cfg.entries.calibration_cpm_1
                 self.assertFalse(cfg.requires_erase())
 
@@ -118,7 +194,7 @@ class ConfigManagerTests(unittest.TestCase):
     def test_replace_config_bytes(self):
         """Replacing the baseline preserves references and takes an independent copy."""
         peer = self._meter()
-        cfg = ConfigManager(peer.image, peer.version)
+        cfg = ConfigManager(peer.spec, peer.image)
         speaker = cfg.entries.speaker
         cfg.entries.alarm.value = True
         old, edited = cfg.original_config_bytes, cfg.get_bytes()
@@ -145,7 +221,7 @@ class ConfigManagerTests(unittest.TestCase):
     def test_private_entry(self):
         """Private fields stay blank through the definition and the bound view."""
         peer = SimulatedSerial("500", 115200, 5)
-        cfg = ConfigManager(peer.image, peer.version)
+        cfg = ConfigManager(peer.spec, peer.image)
         password = cfg.entries.password
         self.assertTrue(cfg.spec.definitions["password"].is_private)
         self.assertTrue(password.is_private)
@@ -182,9 +258,9 @@ class RunnerTests(unittest.TestCase):
         ):
             with self.subTest(profile=profile):
                 peer = SimulatedSerial(profile, 115200, 5)
-                before = ConfigManager(peer.image, peer.version)
+                before = ConfigManager(peer.spec, peer.image)
                 peer.image[index : index + 6] = stamp
-                after = ConfigManager(peer.image, peer.version)
+                after = ConfigManager(peer.spec, peer.image)
                 entry = after.entries.saved_datetime
                 self.assertIsInstance(entry, BoundConfigEntry)
                 self.assertIsInstance(entry.definition, ConfigEntryDateTime)
@@ -209,7 +285,7 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 peer = SimulatedSerial("300s-early", 57600, 5)
                 peer.image[70:76] = raw
-                cfg = ConfigManager(peer.image, peer.version)
+                cfg = ConfigManager(peer.spec, peer.image)
                 self.assertIsNone(cfg.entries.saved_datetime.value)
                 self.assertEqual(cfg.entries.saved_datetime.raw_value, raw)
                 self.assertEqual(bool(cfg.validate()), not valid)

@@ -59,9 +59,9 @@ def get_config_spec(version: str) -> Optional[Type[BaseConfigSpec]]:
     """
     Pick a best-effort layout class from GETVER, independently of device selection.
 
-    Use spec.size to read <GETCFG>>, then ConfigManager(raw, version, spec).
-    Extend the nearest known layout within the same model. Pass a spec explicitly
-    to override a guess or decode a dump without a complete GETVER reply.
+    When a layout is found, read spec.size bytes from <GETCFG>> and pass
+    them to ConfigManager(spec, config_bytes). You can also choose a layout
+    directly when exploring a dump or testing an undocumented revision.
 
     Returns
     -------
@@ -82,7 +82,7 @@ def get_config_spec(version: str) -> Optional[Type[BaseConfigSpec]]:
     'L'
     """
     # Like Discovery._get_model_rev_from_version(), allow spaces on either
-    # side of Re. Keep the full reply on ConfigManager for the check before writing.
+    # side of Re.
     model, _, revision = version.strip(" \t\r\n\x00").partition("Re")
     model = "".join(model.split()).upper()
     # Some examples from GQ omit the dash, e.g. GMC500+Re 1.10.

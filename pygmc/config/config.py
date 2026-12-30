@@ -1,17 +1,10 @@
 """Manage a copy of <GETCFG>> without talking to the device."""
 
-import logging
-from typing import Generic, Optional, Type, TypeVar, Union, cast
+from typing import Generic, Type, TypeVar, Union
 
-from .auto_get_config import ISSUES_URL, get_config_spec
 from .specs import BaseConfigSpec
 
-logger = logging.getLogger("pygmc.config")
 _Spec = TypeVar("_Spec", bound=BaseConfigSpec)
-
-# Add (full GETVER, spec) pairs only after writing and checking the readback
-# on a real device. Guessing a layout doesn't qualify as a write test!
-_WRITE_TESTED = set()
 
 
 def _snapshot(config_bytes):
@@ -27,47 +20,28 @@ class ConfigManager(Generic[_Spec]):
     # IPython can complete cfg.entries.<TAB> without evaluating a property.
     entries: _Spec
 
-    def __init__(
-        self,
-        config_bytes: Union[bytes, bytearray],
-        version: str,
-        spec: Optional[Type[_Spec]] = None,
-    ):
+    def __init__(self, spec: Type[_Spec], config_bytes: Union[bytes, bytearray]):
         """
         Work with the settings in a GMC config.
 
         Parameters
         ----------
+        spec: type[BaseConfigSpec]
+            Layout class, e.g. ConfigW64. Use get_config_spec() separately
+            if you need to select a layout from a GETVER reply.
         config_bytes: bytes | bytearray
             Complete reply to <GETCFG>>. Keep this private!
-        version: str
-            Full <GETVER>> response e.g. "GMC-500+Re 2.22".
-        spec: type[BaseConfigSpec] | None, optional
-            Layout class e.g. ConfigW64. Omit to resolve from version.
-            Pass a class explicitly to override a guess or help editor completion.
 
         Notes
         -----
         Only the layout and buffer size are checked here. Use validate() to
         check every stored value or explore settings lazily via entries.
         """
-        original = _snapshot(config_bytes)
-        if not isinstance(version, str):
-            raise TypeError("version must be the string from <GETVER>>")
-
-        if spec is None:
-            spec = cast(Optional[Type[_Spec]], get_config_spec(version))
-        if spec is None:
-            raise ValueError(
-                f"No config spec for version={version!r}. Pass spec explicitly "
-                f"and please open an issue {ISSUES_URL}"
-            )
         if not isinstance(spec, type) or not issubclass(spec, BaseConfigSpec):
             raise TypeError("spec must be a BaseConfigSpec subclass")
 
-        self._version = version
-        self._original_config_bytes = original
-        self._config_bytes = bytearray(original)
+        self._original_config_bytes = _snapshot(config_bytes)
+        self._config_bytes = bytearray(self._original_config_bytes)
         self.entries = spec(self._config_bytes)
 
     def __setattr__(self, name, value):
@@ -81,11 +55,6 @@ class ConfigManager(Generic[_Spec]):
         if name == "entries":
             raise AttributeError("entries is read-only")
         super().__delattr__(name)
-
-    @property
-    def version(self) -> str:
-        """Exact version string for checking before writing."""
-        return self._version
 
     @property
     def spec(self) -> Type[_Spec]:
@@ -126,6 +95,42 @@ class ConfigManager(Generic[_Spec]):
     def has_changes(self) -> bool:
         """Compare the entire image without decoding a single setting."""
         return self._config_bytes != self.original_config_bytes
+
+    def prepare_write(
+        self, fresh_config_bytes: Union[bytes, bytearray]
+    ) -> "ConfigManager[_Spec]":
+        """
+        Apply pending edits to a fresh GETCFG reply from the same device.
+
+        Return a separate manager with the fresh bytes as its baseline.
+        Edits already present on the device drop out of get_changes().
+        Use the returned manager for has_changes() and requires_erase().
+
+        The caller verifies the firmware. This method sends no commands
+        and leaves this manager and its bound entries untouched.
+
+        Raises
+        ------
+        ValueError
+            The reply has the wrong size or the device and the caller
+            changed the same setting to different values.
+        """
+        prepared = ConfigManager(self.spec, fresh_config_bytes)
+        conflicts = []
+        for field in self._changed_fields():
+            # Combining edits to different bytes of one CPM value could
+            # produce a third value that neither side requested.
+            span = slice(field.index, field.index + field.size)
+            fresh = prepared.original_config_bytes[span]
+            requested = self._config_bytes[span]
+            if fresh == self.original_config_bytes[span]:
+                prepared._config_bytes[span] = requested
+            elif fresh != requested:
+                conflicts.append(field.name)
+
+        if conflicts:
+            raise ValueError(f"Conflicting config changes for {', '.join(conflicts)}")
+        return prepared
 
     def requires_erase(self) -> bool:
         """
@@ -193,47 +198,11 @@ class ConfigManager(Generic[_Spec]):
                 problems.append(problem)
         return problems
 
-    def check_before_write(self, version: str, force: bool = False) -> None:
-        """
-        Check the config is safe to write to a device. Raise an error if not.
-
-        Parameters
-        ----------
-        version: str
-            Version of the device about to be written to, from device.get_version()
-        force: bool, optional
-            Write anyway when writing was never tested on this version, or the config
-            holds values its spec doesn't allow. Default False.
-            A config from a different device version is always refused.
-
-        Raises
-        ------
-        ValueError
-            Not safe to write.
-        """
-        if version != self.version:
-            raise ValueError(
-                f"Config is from {self.version!r}... refusing to write it to {version!r}"
-            )
-
-        problems = self.validate()
-        if (version, self.spec) not in _WRITE_TESTED:
-            problems.append(f"writing the config was never tested on {version}")
-
-        if problems and not force:
-            raise ValueError(
-                "Refusing to write the config: "
-                + "; ".join(problems)
-                + ". Use force=True to write anyway."
-            )
-        for problem in problems:
-            logger.warning(f"Writing the config anyway (force=True): {problem}")
-
     def __str__(self):
         """Show settings and mark edits with an asterisk."""
         changes = {field.name for field in self._changed_fields()}
         lines = [
-            f"{self.version} config ({self.spec.__name__}, {self.spec.size} bytes)",
+            f"{self.spec.__name__} config ({self.spec.size} bytes)",
             f"{'Name':<31} {'Value':<22} {'Raw':<12} {'Writable':<8} Description",
         ]
         for name, field in self.spec.definitions.items():
@@ -263,7 +232,7 @@ class ConfigManager(Generic[_Spec]):
     def __repr__(self):
         """Summarize the config without binding or decoding any fields."""
         return (
-            f"ConfigManager(version={self.version!r}, spec={self.spec.__name__}, "
+            f"ConfigManager(spec={self.spec.__name__}, "
             f"size={self.spec.size}, entries={len(self.spec.definitions)}, "
             f"has_changes={self.has_changes()})"
         )

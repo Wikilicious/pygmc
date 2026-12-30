@@ -122,6 +122,7 @@ Supported Devices
    :caption: Contents:
 
    devices
+   config
    connection
    history
    cli

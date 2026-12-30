@@ -33,9 +33,9 @@ class SimulatedSerial:
         self.pending = b""
         self.streaming = False
         self.is_open = True
-        spec = LAYOUTS[layout]
-        self.image = bytearray(spec.size)
-        for name, field in spec.definitions.items():
+        self.spec = LAYOUTS[layout]
+        self.image = bytearray(self.spec.size)
+        for name, field in self.spec.definitions.items():
             if name.startswith(("calibration_cpm_", "calibration_dose_rate_")):
                 value = int(name[-1])
             elif isinstance(field, ConfigEntryEnum):
@@ -49,7 +49,7 @@ class SimulatedSerial:
             else:
                 continue
             struct.pack_into(field.type_, self.image, field.index, value)
-        if hasattr(spec, "backlight_timeout_seconds"):
+        if hasattr(self.spec, "backlight_timeout_seconds"):
             self.image[4] = 5
 
     def toggle_led(self):

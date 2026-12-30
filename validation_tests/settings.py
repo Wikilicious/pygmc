@@ -163,7 +163,7 @@ def legacy(meter):
     old = meter.device.get_config()
     raw = meter.link.reply
     meter.expect("Device.get_config size", meter.spec.size, len(raw))
-    cfg = ConfigManager(raw, meter.version, spec=meter.spec)
+    cfg = ConfigManager(meter.spec, raw)
     names = {
         "Power": "power",
         "Alarm": "alarm",
@@ -268,7 +268,7 @@ def roundtrip(meter):
 
 
 def guards(meter):
-    """Check rejected edits are atomic, including private fields and version mismatch."""
+    """Check rejected edits leave the buffer intact, including private fields."""
     cfg = meter.config()
     failures = []
     attempts = 0
@@ -304,12 +304,6 @@ def guards(meter):
                         continue
                 failures.append(f"{name}.{attr}[{i}]")
                 cfg.reset()
-    try:
-        cfg.check_before_write(cfg.version + "-different", force=True)
-    except ValueError:
-        pass
-    else:
-        failures.append("version mismatch")
     meter.expect("Edit guard failures", [], failures, attempts=attempts)
 
 

@@ -71,7 +71,7 @@ def conversion(meter):
     legacy = device.get_config()
     raw = meter.link.reply
     meter.expect("Device.get_config size", meter.spec.size, len(raw))
-    cfg = ConfigManager(raw, meter.version, spec=meter.spec)
+    cfg = ConfigManager(meter.spec, raw)
     pairs = []
     for i in range(3):
         cpm = getattr(cfg.entries, f"calibration_cpm_{i + 1}")

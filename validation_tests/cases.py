@@ -102,7 +102,7 @@ CASES = (
         "config-edit.guards",
         "expected",
         settings.guards,
-        "Local invalid edits and firmware guard",
+        "Rejected local edits leave the configuration unchanged",
         category="local",
     ),
     Case(
