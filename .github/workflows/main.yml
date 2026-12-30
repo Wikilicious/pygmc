@@ -36,13 +36,16 @@ jobs:
 # leaning towards removing Python versions ~1year away from EOL
 # and adding versions ~6months after release
 # Using https://devguide.python.org/versions/ as the guide
+# Making further cuts as I'm told a certain someone needs more RAM
+# Future guidance in a resource scarce world: 
+#   Use the oldest Python version still under "bugfix" status
 
   test-mac:
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: true
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.14"]
         platform:
         - macos-latest
 
@@ -66,7 +69,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.14"]
 
     steps:
     - uses: actions/checkout@v3
