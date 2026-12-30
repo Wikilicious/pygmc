@@ -72,7 +72,7 @@ Those changes explain the different source fingerprints.
 
 | Observation | What to review in PyGMC |
 | --- | --- |
-| The live clock passed. The S1 candidate at 70 had an invalid month. The S2 candidate at 72 had an invalid month, day and minute. | Keep [ConfigS2.saved_datetime](../../pygmc/config/specs/gmc300.py) tentative. Earlier reports call this field `datetime`. Compare offsets before and after a known history save before choosing a location. |
+| The live clock passed. The S1 candidate at 70 had an invalid month. The S2 candidate at 72 had an invalid month, day and minute. | Keep [ConfigS2.saved_year through saved_second](../../pygmc/config/specs/gmc300.py) tentative. Earlier reports group these bytes as `datetime` or `saved_datetime`. Compare offsets before and after a known history save before choosing a location. |
 | Both axes increased in slot order 2, 1, 3. The two decoders agreed on the pairs. Only slot 2 differed in `get_usv_h()`. | [BaseDevice._set_usv_calibration](../../pygmc/devices/device.py) skips a descending CPM segment. [DeviceRFC1201.get_usv_h](../../pygmc/devices/device_rfc1201.py) uses the first segment covering the input. Check how the meter treats slot 2 before changing interpolation. |
 | All 24 SPIR replies had one extra byte. The input buffer was empty after all 24 resets. The next GETVER matched. | Keep regression coverage for [BaseDevice._read_history_position](../../pygmc/devices/device.py). The test observes the buffer for 100 ms before reset. |
 

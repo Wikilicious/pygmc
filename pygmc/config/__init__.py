@@ -30,7 +30,6 @@ from .entries import (
     BaseConfigEntry,
     BoundConfigEntry,
     ConfigEntryBool,
-    ConfigEntryDateTime,
     ConfigEntryEnum,
     ConfigEntryRange,
     ConfigEntrySPIAddress,

@@ -200,17 +200,32 @@ True
 Private settings such as Wi-Fi passwords hide their values and refuse
 raw access. The complete binary images still contain these bytes.
 
-Saved date and time
--------------------
+Saved date and time components
+------------------------------
 
-On layouts that expose it, ``cfg.entries.saved_datetime.value`` reads the
-six bytes GQ calls ``Save_DateTimeYear`` through ``Save_DateTimeSecond`` in
-its `S-series field list <https://www.gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=10116>`_.
-The entry is read-only. Use ``device.get_datetime()`` for the live clock.
+GQ lists six consecutive bytes in its
+`S-series field list <https://www.gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=10116>`_
+(replies #19, #20 and #22). The
+`500/600 and 320 V5 layouts <https://www.gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=4948>`_
+also reserve six bytes (replies #17 and #22). Use ``device.get_datetime()``
+for the live clock.
 
-An empty or invalid timestamp returns ``None``. Check
-``cfg.entries.saved_datetime.problem`` for a decoding error. On the
-GMC-300S Re 1.14 the offset is still tentative.
+On layouts that expose these bytes, each entry is a read-only integer
+from 0 to 255. PyGMC returns the year as stored and preserves all six
+values even when they don't form a calendar date.
+
+>>> from pygmc.config import ConfigS1
+>>> image = bytearray(ConfigS1.size)
+>>> image[70:76] = bytes([23, 3, 7, 10, 54, 255])
+>>> entries = ConfigManager(ConfigS1, image).entries
+>>> entries.saved_year.value, entries.saved_month.value, entries.saved_day.value
+(23, 3, 7)
+>>> entries.saved_hour.value, entries.saved_minute.value, entries.saved_second.value
+(10, 54, 255)
+
+The GMC-300S Re 1.03 example in reply #20 uses 23 for 2023 at byte 70.
+On Re 1.14 the proposed offsets 72–77 are tentative. A successful
+``validate()`` only confirms that these entries hold unsigned bytes.
 
 Preparing edits for a write
 ---------------------------

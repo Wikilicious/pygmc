@@ -4,15 +4,9 @@ import io
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
 from unittest.mock import patch
 
-from pygmc.config import (
-    BoundConfigEntry,
-    ConfigEntryBool,
-    ConfigEntryDateTime,
-    ConfigManager,
-)
+from pygmc.config import ConfigEntryBool, ConfigEntryRange, ConfigManager
 
 from . import runner, settings
 from .link import ObservedConnection, StopRunError
@@ -80,16 +74,16 @@ class ConfigManagerTests(unittest.TestCase):
             speaker.definition.index = 4
 
     def test_changed_fields(self):
-        """An invalid saved timestamp must not interfere with an unrelated edit."""
+        """An invalid calibration point must not interfere with an unrelated edit."""
         peer = self._meter()
-        peer.image[72:78] = bytes([23, 2, 29, 1, 2, 3])
+        peer.image[10:14] = b"\xff" * 4  # Erased float decodes to NaN.
         cfg = ConfigManager(peer.spec, peer.image)
-        stamp = cfg.entries.saved_datetime
-        self.assertFalse(stamp.is_valid)
-        self.assertEqual(cfg.validate(), [stamp.problem])
-        self.assertIn(stamp.problem, repr(stamp))
+        dose = cfg.entries.calibration_dose_rate_1
+        self.assertFalse(dose.is_valid)
+        self.assertEqual(cfg.validate(), [dose.problem])
+        self.assertIn(dose.problem, repr(dose))
         cfg.entries.speaker.value = True
-        with patch.object(ConfigEntryDateTime, "_decode", side_effect=AssertionError):
+        with patch.object(ConfigEntryRange, "_decode", side_effect=AssertionError):
             self.assertEqual(cfg.validate_changes(), [])
             self.assertEqual(cfg.get_changes(), {"speaker": (False, True)})
         # Simulate damaged working bytes. Both setters reject this code.
@@ -245,8 +239,8 @@ class ConfigManagerTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     """Exercise the runner with synthetic serial peers."""
 
-    def test_saved_datetime(self):
-        """Check all six offsets and keep timestamp changes out of stability failures."""
+    def test_saved_components(self):
+        """Keep all six history bytes out of stability failures on each layout."""
         stamp = bytes([24, 2, 29, 23, 59, 58])
         for profile, index in (
             ("300", 69),
@@ -261,36 +255,28 @@ class RunnerTests(unittest.TestCase):
                 before = ConfigManager(peer.spec, peer.image)
                 peer.image[index : index + 6] = stamp
                 after = ConfigManager(peer.spec, peer.image)
-                entry = after.entries.saved_datetime
-                self.assertIsInstance(entry, BoundConfigEntry)
-                self.assertIsInstance(entry.definition, ConfigEntryDateTime)
-                self.assertFalse(entry.writable)
-                self.assertEqual(entry.raw_value, stamp)
-                self.assertEqual(entry.value, datetime(2024, 2, 29, 23, 59, 58))
-                self.assertEqual(after.to_dict()["saved_datetime"], entry.value)
-                self.assertNotIn("datetime", dir(after.entries))
                 self.assertEqual(after.validate(), [])
                 self.assertEqual(
                     settings.differences(before, after),
                     {"volatile": list(range(index, index + 6)), "other": []},
                 )
 
-    def test_unset_and_invalid_saved_datetime(self):
-        """An erased date is empty. A malformed calendar date is a validation issue."""
-        for raw, valid in (
-            (bytes(6), True),
-            (b"\xff" * 6, True),
-            (bytes([23, 2, 29, 12, 0, 0]), False),
+    def test_saved_bytes_without_a_calendar_date(self):
+        """Keep all six values even when the calendar hypothesis doesn't fit."""
+        for raw in (
+            bytes(6),
+            b"\xff" * 6,
+            bytes([23, 2, 29, 12, 0, 0]),
         ):
             with self.subTest(raw=raw):
                 peer = SimulatedSerial("300s-early", 57600, 5)
                 peer.image[70:76] = raw
                 cfg = ConfigManager(peer.spec, peer.image)
-                self.assertIsNone(cfg.entries.saved_datetime.value)
-                self.assertEqual(cfg.entries.saved_datetime.raw_value, raw)
-                self.assertEqual(bool(cfg.validate()), not valid)
+                saved = [v for k, v in cfg.to_dict().items() if k.startswith("saved_")]
+                self.assertEqual(saved, list(raw))
+                self.assertEqual(cfg.validate(), [])
                 rc, _ = _run(peer, "--check", "config.fields")
-                self.assertEqual(rc, 0 if valid else 1)
+                self.assertEqual(rc, 0)
 
     def test_profiles(self):
         """Exercise all layouts including two deliberately conflicting profiles."""

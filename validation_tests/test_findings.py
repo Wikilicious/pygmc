@@ -42,8 +42,13 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(report["checks"]["device.datetime"]["status"], "pass")
         check = report["checks"]["config.fields"]
         self.assertEqual(check["status"], "warn")
-        self.assertFalse(check["fields"]["saved_datetime"]["ok"])
-        self.assertEqual(check["warnings"][0]["target"], "ConfigS2.saved_datetime")
+        parts = ("year", "month", "day", "hour", "minute", "second")
+        for offset, part in enumerate(parts, start=72):
+            field = check["fields"][f"saved_{part}"]
+            self.assertTrue(field["ok"])
+            self.assertEqual((field["offset"], field["size"]), (offset, 1))
+            self.assertNotIn("value", field)
+        self.assertEqual(check["warnings"][0]["target"], "ConfigS2.saved_year")
         earlier, selected = check["history_timestamps"]
         self.assertEqual((earlier["offset"], earlier["state"]), (70, "valid"))
         self.assertEqual((selected["offset"], selected["state"]), (72, "invalid"))
@@ -51,7 +56,7 @@ class FindingsTests(unittest.TestCase):
             selected["invalid_components"], ["month", "day", "hour", "minute", "second"]
         )
         self.assertEqual(
-            check["comparisons"]["Other invalid fields"]["manager_problems"], 1
+            check["comparisons"]["Other invalid fields"]["manager_problems"], 0
         )
         for payload in (events, report):
             self.assertNotIn("24, 2, 29, 15", json.dumps(payload))

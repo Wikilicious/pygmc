@@ -5,7 +5,6 @@ import math
 import struct
 
 from pygmc.config import (
-    ConfigEntryDateTime,
     ConfigEntryEnum,
     ConfigEntryRange,
     ConfigEntryText,
@@ -21,7 +20,12 @@ VOLATILE = {
     "data_save_address",
     "data_read_address",
     "max_cpm",
-    "saved_datetime",
+    "saved_year",
+    "saved_month",
+    "saved_day",
+    "saved_hour",
+    "saved_minute",
+    "saved_second",
 }
 
 
@@ -51,15 +55,15 @@ def layout(meter):
     )
 
 
-def _calendar_check(raw, year_offset):
-    """Identify all invalid components without publishing a saved timestamp."""
+def _calendar_check(raw):
+    """Test the calendar interpretation without publishing any component values."""
     if raw in (bytes(6), b"\xff" * 6):
         return "empty", []
     year, month, day, hour, minute, second = raw
     bad = []
     last = 31
     if 1 <= month <= 12:
-        last = calendar.monthrange(year_offset + year, month)[1]
+        last = calendar.monthrange(2000 + year, month)[1]
     else:
         bad.append("month")
     if not 1 <= day <= last:
@@ -74,48 +78,43 @@ def _calendar_check(raw, year_offset):
 
 
 def _timestamp(meter, cfg):
-    """Check documented locations and flag only the tentative S2 interpretation."""
-    if not isinstance(getattr(cfg.spec, "saved_datetime", None), ConfigEntryDateTime):
-        return False
+    """Record calendar plausibility separately from the six numeric fields."""
+    if "saved_year" not in cfg.spec.definitions:
+        return
     # GMC-300S Re 1.03 has a saved timestamp at 70. The Re 1.14 dump
     # suggests two more settings there. Compare both hypotheses on one image.
     layouts = (cfg.spec,)
     automatic = cfg.spec is meter.auto_spec
     if automatic and cfg.spec in (ConfigS1, ConfigS2):
         layouts = (ConfigS1, ConfigS2)
-    selected_state = None
     for spec in layouts:
-        field = spec.saved_datetime
-        raw = field.get_raw_value(cfg.original_config_bytes)
-        state, bad = _calendar_check(raw, field.year_offset)
+        offset = spec.saved_year.index
+        selected = spec is cfg.spec
+        state, bad = _calendar_check(cfg.original_config_bytes[offset : offset + 6])
         meter.report.event(
             "history_timestamp",
             layout=spec.layout_id,
-            selected=spec is cfg.spec,
-            offset=field.index,
+            selected=selected,
+            offset=offset,
             state=state,
             invalid_components=bad,
         )
-        if spec is cfg.spec:
-            selected_state = state
-    return (
-        automatic
-        and cfg.spec is ConfigS2
-        and cfg.spec.saved_datetime.index == 72
-        and selected_state == "invalid"
-    )
+        if automatic and selected and spec is ConfigS2 and state == "invalid":
+            meter.report.warn(
+                "tentative_history_timestamp",
+                f"The six bytes at offset {offset} don't fit the proposed calendar.",
+                "ConfigS2.saved_year",
+            )
 
 
 def fields(meter):
     """Visit all descriptors, locating invalid codes without printing validate() text."""
     cfg = meter.config()
-    tentative_invalid = _timestamp(meter, cfg)
-    problems = cfg.validate()
-    reported = len(problems)
+    _timestamp(meter, cfg)
+    reported = len(cfg.validate())
     invalid = []
     for name in dir(cfg.entries):
         entry = getattr(cfg.entries, name)
-        tentative = False
         if entry.is_private:
             ok = (
                 entry.value == str(entry) == repr(entry) == ""
@@ -123,23 +122,8 @@ def fields(meter):
                 and not entry.writable
             )
         else:
-            problem = entry.problem
-            # A valid empty timestamp has no decoded value.
-            ok = problem is None and (
-                entry.value is not None
-                or isinstance(entry.definition, ConfigEntryDateTime)
-            )
-            # Keep the actual decoder verdict. Only the matching manager issue
-            # is explained by this hypothesis. Never print the exception text.
-            if name == "saved_datetime" and tentative_invalid and problem in problems:
-                problems.remove(problem)
-                tentative = True
-                meter.report.warn(
-                    "tentative_history_timestamp",
-                    "The tentative S2 saved timestamp at offset 72 is invalid.",
-                    "ConfigS2.saved_datetime",
-                )
-        if not ok and not tentative:
+            ok = entry.is_valid and entry.value is not None
+        if not ok:
             invalid.append(name)
         # A guessed layout can put a credential where we expect a number.
         # Publish field definitions and verdicts only.
@@ -153,7 +137,7 @@ def fields(meter):
             ok=ok,
         )
     meter.expect("Other invalid fields", [], invalid, manager_problems=reported)
-    meter.expect("Unexplained ConfigManager.validate issues", 0, len(problems))
+    meter.expect("Unexplained ConfigManager.validate issues", 0, reported)
 
 
 def legacy(meter):

@@ -43,7 +43,8 @@ from .gmc800 import ConfigC6
 #          ZLM's map (#9), baud rates (#12, #14), corrected Wi-Fi positions
 #          (#17) and EmfDev's 320+ V5 layout (#22).
 # GQ10116  https://www.gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=10116
-#          EmfDev's S-series map and ullix's 300S Re 1.03 dump (#20).
+#          EmfDev's six saved fields (#19), ullix's 300S Re 1.03 dump (#20)
+#          and EmfDev's note about missing fields on older firmware (#22).
 # GQ10394  https://www.gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=10394
 #          EmfDev's GMC-800 field order (#2).
 # GQ10437  https://gqelectronicsllc.com/forum/topic.asp?TOPIC_ID=10437

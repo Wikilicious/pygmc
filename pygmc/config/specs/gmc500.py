@@ -10,7 +10,6 @@ Source keys for the field comments are in specs/__init__.py.
 from ..entries import (
     BaseConfigEntry,
     ConfigEntryBool,
-    ConfigEntryDateTime,
     ConfigEntryEnum,
     ConfigEntryRange,
     ConfigEntrySPIAddress,
@@ -165,11 +164,16 @@ class ConfigW32(Config500):
     period = BaseConfigEntry(261, "B", "Upload period")
     wifi = ConfigEntryBool(262, "B")
 
-    # [GQ4948 #17] Timestamp offset inferred from the order in GQ's enum.
+    # [GQ4948 #17, GQ10116 #19] Offset from GQ's enum, order as on the 300S.
     text_status_mode = ConfigEntryEnum(
         263, "B", value_to_meaning={0: "OFF", 1: "ON", 2: "inverted"}
     )
-    saved_datetime = ConfigEntryDateTime(264, "6s", "Timestamp saved by firmware")
+    saved_year = BaseConfigEntry(264, "B", "History year")
+    saved_month = BaseConfigEntry(265, "B", "History month")
+    saved_day = BaseConfigEntry(266, "B", "History day")
+    saved_hour = BaseConfigEntry(267, "B", "History hour")
+    saved_minute = BaseConfigEntry(268, "B", "History minute")
+    saved_second = BaseConfigEntry(269, "B", "History second")
 
 
 class ConfigW64(Config500):
@@ -214,8 +218,13 @@ class ConfigW64(Config500):
     target_hv = BaseConfigEntry(346, ">H")
     hv_calibration = BaseConfigEntry(348, "B")
 
-    # [P-500raw] Inferred from Re 2.22. W6 reuses byte 379.
-    saved_datetime = ConfigEntryDateTime(374, "6s", "Timestamp saved by firmware")
+    # [P-500raw, GQ4948 #17, GQ10116 #19] Inferred from Re 2.22. W6 reuses byte 379.
+    saved_year = BaseConfigEntry(374, "B", "History year")
+    saved_month = BaseConfigEntry(375, "B", "History month")
+    saved_day = BaseConfigEntry(376, "B", "History day")
+    saved_hour = BaseConfigEntry(377, "B", "History hour")
+    saved_minute = BaseConfigEntry(378, "B", "History minute")
+    saved_second = BaseConfigEntry(379, "B", "History second")
 
 
 class ConfigW6(Config500):

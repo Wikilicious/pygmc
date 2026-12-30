@@ -10,7 +10,6 @@ Source keys for the field comments are in specs/__init__.py.
 from ..entries import (
     BaseConfigEntry,
     ConfigEntryBool,
-    ConfigEntryDateTime,
     ConfigEntryEnum,
     ConfigEntryRange,
     ConfigEntrySPIAddress,
@@ -153,8 +152,13 @@ class ConfigL(Config300):
 
     layout_id = "L"
 
-    # [P-320raw] Inferred from Re 4.26.
-    saved_datetime = ConfigEntryDateTime(69, "6s", "Timestamp saved by firmware")
+    # [P-320raw, GQ10116 #19] Offset inferred from Re 4.26.
+    saved_year = BaseConfigEntry(69, "B", "History year")
+    saved_month = BaseConfigEntry(70, "B", "History month")
+    saved_day = BaseConfigEntry(71, "B", "History day")
+    saved_hour = BaseConfigEntry(72, "B", "History hour")
+    saved_minute = BaseConfigEntry(73, "B", "History minute")
+    saved_second = BaseConfigEntry(74, "B", "History second")
 
 
 class ConfigS1(Config300):
@@ -172,8 +176,13 @@ class ConfigS1(Config300):
     # [P-Sraw, GQ10116, GL]
     fast_estimate_time = BaseConfigEntry(69, "B", "Seconds, 3 = dynamic")
 
-    # [GQ10116 #20, GL] GMC-300S Re 1.03. Year 23 means 2023.
-    saved_datetime = ConfigEntryDateTime(70, "6s", "Timestamp saved by firmware")
+    # [GQ10116 #19, GQ10116 #20, GL] Re 1.03 stores 23 for 2023.
+    saved_year = BaseConfigEntry(70, "B", "History year")
+    saved_month = BaseConfigEntry(71, "B", "History month")
+    saved_day = BaseConfigEntry(72, "B", "History day")
+    saved_hour = BaseConfigEntry(73, "B", "History hour")
+    saved_minute = BaseConfigEntry(74, "B", "History minute")
+    saved_second = BaseConfigEntry(75, "B", "History second")
 
 
 class ConfigS2(Config300):
@@ -191,12 +200,18 @@ class ConfigS2(Config300):
     # [P-Sraw, GQ10116, GL]
     fast_estimate_time = BaseConfigEntry(69, "B", "Seconds, 3 = dynamic")
 
-    # [P-Sraw, GQ10116] Signed correction is inferred. GQ's field order puts
-    # Save_DateTimeYear at 72. On GMC-300S Re 1.14 that date was invalid.
-    # We found a valid date at 121, but what the firmware saves there is unknown.
+    # [P-Sraw, GQ10116 #19, GQ10116 #22] Signed correction is inferred.
     rtc_offset = BaseConfigEntry(70, "b", "Clock correction")
     alarm_volume = BaseConfigEntry(71, "B")
-    saved_datetime = ConfigEntryDateTime(72, "6s", "Saved timestamp (tentative offset)")
+
+    # [P-Sraw, GQ10116 #19] GQ's field order puts Save_DateTimeYear at 72.
+    # On Re 1.14 those bytes didn't form a date. The date at 121 is unexplained.
+    saved_year = BaseConfigEntry(72, "B", "History year (tentative offset)")
+    saved_month = BaseConfigEntry(73, "B", "History month (tentative offset)")
+    saved_day = BaseConfigEntry(74, "B", "History day (tentative offset)")
+    saved_hour = BaseConfigEntry(75, "B", "History hour (tentative offset)")
+    saved_minute = BaseConfigEntry(76, "B", "History minute (tentative offset)")
+    saved_second = BaseConfigEntry(77, "B", "History second (tentative offset)")
 
 
 class ConfigV5(Config300):
@@ -214,5 +229,10 @@ class ConfigV5(Config300):
     period = BaseConfigEntry(162, "B", "Upload period")
     wifi = ConfigEntryBool(163, "B")
 
-    # [GQ4948 #22] Six bytes immediately after the Wi-Fi flag.
-    saved_datetime = ConfigEntryDateTime(164, "6s", "Timestamp saved by firmware")
+    # [GQ4948 #22, GQ10116 #19] Six bytes after the Wi-Fi flag.
+    saved_year = BaseConfigEntry(164, "B", "History year")
+    saved_month = BaseConfigEntry(165, "B", "History month")
+    saved_day = BaseConfigEntry(166, "B", "History day")
+    saved_hour = BaseConfigEntry(167, "B", "History hour")
+    saved_minute = BaseConfigEntry(168, "B", "History minute")
+    saved_second = BaseConfigEntry(169, "B", "History second")

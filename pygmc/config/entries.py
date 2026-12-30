@@ -9,7 +9,6 @@ references held across a reset or a fresh GETCFG should still work.
 import math
 import numbers
 import struct
-from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Generic, Optional, TypeVar, overload
 
@@ -366,60 +365,6 @@ class ConfigEntryBool(ConfigEntryEnum):
         if not isinstance(value, bool):
             raise TypeError(f"{self.name} takes True/False")
         return self.true_value if value else self.false_value
-
-
-class ConfigEntryDateTime(BaseConfigEntry):
-    """
-    Six binary bytes for year, month, day, hour, minute and second.
-
-    The saved_datetime entry groups GQ's Save_DateTimeYear through
-    Save_DateTimeSecond into one timestamp without a time zone. Use
-    device.get_datetime() for the live clock.
-
-    Empty or malformed dates decode to None. Use raw_value to inspect the
-    six bytes and entry.problem to distinguish malformed dates from empty ones.
-    """
-
-    _details = ("year_offset",)
-    _empty = (bytes(6), b"\xff" * 6)
-
-    def __init__(
-        self, index, type_="6s", description="", writable=False, *, year_offset=2000
-    ):
-        """Add year_offset to the first byte, e.g. 23 means 2023."""
-        super().__init__(index, type_, description, writable)
-        if self.size != 6 or not type_.endswith("s"):
-            raise ValueError("DateTime needs a six-byte string format e.g. '6s'")
-        if type(year_offset) is not int or not 0 <= year_offset <= 9999:
-            raise ValueError("year_offset must be an integer from 0 to 9999")
-        self.year_offset = year_offset
-
-    def _decode(self, raw):
-        try:
-            return datetime(self.year_offset + raw[0], *raw[1:])
-        except ValueError:
-            return None
-
-    def _check_raw_value(self, value):
-        super()._check_raw_value(value)
-        if len(value) != self.size:
-            raise ValueError(f"{self.name} needs exactly six bytes")
-        if value not in self._empty and self._decode(value) is None:
-            raise ValueError(
-                f"{self.name} at index {self.index} has an invalid date or time"
-            )
-
-    def _encode(self, value):
-        if not isinstance(value, datetime):
-            raise TypeError(f"{self.name} takes a datetime")
-        if value.tzinfo is not None or value.microsecond:
-            raise ValueError(f"{self.name} needs a naive datetime with whole seconds")
-        year = value.year - self.year_offset
-        if not 0 <= year <= 255:
-            raise ValueError(f"{self.name} cannot store year {value.year}")
-        return bytes(
-            (year, value.month, value.day, value.hour, value.minute, value.second)
-        )
 
 
 class ConfigEntrySPIAddress(BaseConfigEntry):

@@ -1,7 +1,6 @@
 """Configuration layouts and in-memory edits. No USB connection required."""
 
 import struct
-from datetime import datetime
 
 import pytest
 
@@ -87,14 +86,8 @@ def test_recorded_config_matches_get_config(spec, raw, results):
     assert cfg.get_changes() == {}
     assert cfg.get_bytes() == raw
 
-    if spec is ConfigS2:
-        # The tentative timestamp at 72 is invalid on the recorded 300S Re 1.14.
-        stamp = cfg.entries.saved_datetime
-        assert stamp.value is None
-        assert stamp.problem
-        assert cfg.validate() == [stamp.problem]
-    else:
-        assert cfg.validate() == []
+    # The six bytes at 72 on the recorded 300S Re 1.14 needn't form a date.
+    assert cfg.validate() == []
     assert cfg.validate_changes() == []
 
 
@@ -223,15 +216,49 @@ def test_private_text_stays_private():
     assert not cfg.has_changes()
 
 
-def test_saved_datetime_and_spi_address():
+def test_spi_address():
     raw = bytearray(ConfigL.size)
     raw[38:41] = b"\x01\x23\x45"
-    raw[69:75] = bytes([24, 2, 29, 23, 59, 58])
     entries = ConfigManager(ConfigL, raw).entries
     assert entries.data_save_address.value == 0x012345
     assert entries.data_save_address.raw_value == raw[38:41]
-    assert entries.saved_datetime.value == datetime(2024, 2, 29, 23, 59, 58)
-    assert not entries.saved_datetime.writable
+
+
+@pytest.mark.parametrize(
+    "spec,offset",
+    [
+        (ConfigL, 69),
+        (ConfigS1, 70),
+        (ConfigS2, 72),
+        (ConfigV5, 164),
+        (ConfigW32, 264),
+        (ConfigW64, 374),
+    ],
+)
+def test_saved_components_are_independent_bytes(spec, offset):
+    raw = bytearray(spec.size)
+    # Deliberately outside calendar ranges. Keep every component as stored.
+    components = bytes([23, 13, 0, 24, 60, 255])
+    raw[offset : offset + 6] = components
+    cfg = ConfigManager(spec, raw)
+    values = cfg.to_dict()
+    assert "saved_datetime" not in values
+    for i, part in enumerate(("year", "month", "day", "hour", "minute", "second")):
+        name = f"saved_{part}"
+        entry = getattr(cfg.entries, name)
+        assert (entry.index, entry.size, entry.type_) == (offset + i, 1, "B")
+        assert entry.value == entry.raw_value == values[name] == components[i]
+        assert entry.is_valid and not entry.writable
+        with pytest.raises(ValueError, match="read-only"):
+            entry.value = 1
+        with pytest.raises(ValueError, match="read-only"):
+            entry.raw_value = 1
+    assert cfg.get_bytes() == raw
+
+
+@pytest.mark.parametrize("spec", [ConfigW6, ConfigC6])
+def test_layout_without_saved_components(spec):
+    assert not any(name.startswith("saved_") for name in spec.definitions)
 
 
 # Changing #############################################################################

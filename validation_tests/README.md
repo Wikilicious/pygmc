@@ -144,13 +144,13 @@ assumption about firmware. The report keeps the warning even if another
 problem makes the same check fail. Look at the individual comparisons and
 the warning's `target` when deciding what to investigate.
 
-* `config.fields` checks `cfg.entries.saved_datetime` independently of
-  the live `device.datetime` clock. Automatic S1 and S2 runs examine both
-  offsets 70 and 72 in the same image. A valid calendar is only a clue.
-  The suite keeps the selected layout. An invalid tentative S2 timestamp
-  at 72 warns when both the descriptor and ConfigManager reject it. The
-  field keeps `ok: false` and the report includes the manager's issue count.
-  Other invalid fields still fail.
+* `config.fields` checks six numeric fields from `saved_year` through
+  `saved_second` independently of the live `device.datetime` clock. The
+  report separately records whether the bytes could form a calendar date
+  assuming a year offset of 2000. Automatic S1 and S2 runs examine both
+  offsets 70 and 72 in the same image. If the proposed S2 date at 72 is
+  implausible, the suite warns about the offset and keeps the selected
+  layout. The six fields still pass as bytes. Other invalid fields still fail.
 * `config.calibration` reports the one-based slots in ascending order for
   each axis. For example, `[2, 1, 3]` on both axes describes pairs that
   increase together when read in that order. This warns about storage order.
