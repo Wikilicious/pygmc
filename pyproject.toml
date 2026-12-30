@@ -37,6 +37,15 @@ Source = "https://github.com/Wikilicious/pygmc"
 Tracker = "https://github.com/Wikilicious/pygmc/issues"
 
 
+[tool.setuptools.packages.find]
+include = ["pygmc", "pygmc.*"]
+
+
+[tool.pytest.ini_options]
+# Keep local hardware checks opt-in, including when tasks.py runs pytest on ".".
+addopts = ["--ignore=validation_tests"]
+
+
 [tool.black]
 line-length = 90
 exclude = '''
