@@ -242,11 +242,11 @@ def execute(args, cases, report):
         )
     }
     options.update(
-        port="simulated"
-        if args.simulate
-        else "auto"
-        if args.port == "auto"
-        else "explicit",
+        port=(
+            "simulated"
+            if args.simulate
+            else "auto" if args.port == "auto" else "explicit"
+        ),
         version_pinned=bool(args.expect_version),
         effective_categories=sorted({case.category for case in cases}),
         effective_groups=sorted({case.group for case in cases}),
@@ -311,9 +311,11 @@ def main(argv=None):
         for port in ports:
             print(
                 port.device,
-                f"{port.vid:04X}:{port.pid:04X}"
-                if port.vid is not None and port.pid is not None
-                else "",
+                (
+                    f"{port.vid:04X}:{port.pid:04X}"
+                    if port.vid is not None and port.pid is not None
+                    else ""
+                ),
             )
         return 0
     cases = select(args)
