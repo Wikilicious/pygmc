@@ -1,14 +1,34 @@
 Configuration
 =============
 
-Pass the layout class first and the complete ``GETCFG`` reply second to
-``ConfigManager(spec, config_bytes)``. The manager keeps the original bytes
-and a working copy for your edits. Use ``cfg.spec`` to inspect the layout
-class and ``cfg.entries`` to work with the settings for one meter.
+``ConfigManager`` keeps the original configuration and a working copy.
+Edits to ``cfg.entries`` stay in memory.
 
-This example uses a synthetic 512-byte reply. It runs without a connected
-meter. Keep real configuration bytes private because they can contain
-Wi-Fi credentials.
+Quick start
+-----------
+
+With a meter connected, use its firmware version to pick a likely layout.
+``device.get_config()`` returns a dictionary, so read the complete ``GETCFG``
+reply directly for ``ConfigManager``.
+
+.. code-block:: python
+
+   import pygmc
+   from pygmc.config import ConfigManager, get_config_spec
+
+   device = pygmc.connect()
+   version = device.get_version()
+   spec = get_config_spec(version)
+   if spec is None:
+       raise ValueError(f"Unknown layout for {version!r}")
+
+   device.connection.reset_buffers()
+   raw = device.connection.get_exact(b"<GETCFG>>", size=spec.size)
+   cfg = ConfigManager(spec, raw)
+   print(cfg.spec.layout_id, cfg.entries.power.value)
+
+Keep real replies private. They may contain Wi-Fi credentials.
+To try an edit without a meter, use a synthetic reply.
 
 >>> from pygmc.config import BaseConfigSpec, ConfigManager, ConfigW64
 >>> cfg = ConfigManager(ConfigW64, bytes(512))
@@ -23,24 +43,27 @@ False
 Choosing a layout
 -----------------
 
-If you already know the layout, you can work with a saved configuration
-without a firmware version. If you have a ``GETVER`` reply, use
-``get_config_spec()`` to look up a likely layout before reading ``GETCFG``.
-The resolver returns ``None`` when it cannot identify a layout.
+``get_config_spec()`` estimates the layout from ``GETVER`` and returns ``None``
+for an unknown version. The cutoffs are tentative. ``(+)`` includes models
+with and without the plus sign. A model tag takes priority over the revision.
 
->>> from pygmc.config import ConfigManager, get_config_spec
->>> version = "GMC-500+Re 2.22"
->>> spec = get_config_spec(version)
->>> if spec is None:
-...     raise ValueError(f"Unknown layout for {version!r}")
->>> spec is ConfigW64
-True
->>> config_bytes = bytes(spec.size)  # Stand-in for a complete GETCFG reply
->>> resolved = ConfigManager(spec, config_bytes)
+.. csv-table::
+   :header: "Layout", "GMC model", "Revision or model tag", "Bytes"
 
-Keep the version with the device or the saved dump. The manager checks
-that the reply fits the supplied layout. Several layouts share the same
-size, so length alone cannot confirm which one the firmware uses.
+   ``ConfigL``, "300, 300E(+), SE", Any, 256
+   ``ConfigL``, 320(+), Before 5.00 or V3/V4 tag, 256
+   ``ConfigS1``, "300S, 320S", Before 1.09, 256
+   ``ConfigS2``, "300S, 320S", From 1.09, 256
+   ``ConfigV5``, 320(+), From 5.00, 256
+   ``ConfigV5``, "320(+), 320S(+)", V5 tag, 256
+   ``ConfigW32``, "500(+), 600(+)", Before 2.00, 512
+   ``ConfigW64``, "500(+), 600(+)", 2.00 ≤ Re < 2.44, 512
+   ``ConfigW6``, "500(+), 600(+)", From 2.44, 512
+   ``ConfigC6``, 800, Any, 512
+
+The tests include recorded replies for L, S2, W64 and C6. Keep the version
+with a saved reply. Several layouts share a size, and a wrong layout can
+expose private bytes as ordinary text.
 
 How the manager and layout fit together
 ----------------------------------------
@@ -294,3 +317,42 @@ edits that only clear bits from an unchanged configuration.
 image, including unknown bytes, for the rewrite. Even if ``WCFG`` acknowledges
 the command with ``0xAA``, verify the result with a fresh ``GETCFG`` before
 using ``cfg.replace_config_bytes(readback)`` to accept a new baseline.
+
+API reference
+-------------
+
+.. py:module:: pygmc.config
+
+.. autofunction:: get_config_spec
+
+.. autoclass:: ConfigManager
+   :members:
+   :exclude-members: prepare_write, requires_erase
+   :member-order: bysource
+
+   See also :meth:`~pygmc.config.ConfigManager.prepare_write` and
+   :meth:`~pygmc.config.ConfigManager.requires_erase`.
+
+.. autoclass:: BoundConfigEntry
+   :members: value, raw_value, definition, writable, is_private, is_valid, problem
+
+Layout definitions
+~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: BaseConfigSpec
+
+.. autoclass:: BaseConfigEntry
+
+.. autoclass:: ConfigEntryRange
+
+.. autoclass:: ConfigEntryEnum
+
+.. autoclass:: ConfigEntryBool
+
+.. autoclass:: ConfigEntrySPIAddress
+
+.. autoclass:: ConfigEntryText
+
+.. autoclass:: ConfigEntryTextUnwise
+
+   Private text stays read-only even if the layout specifies ``writable=True``.
