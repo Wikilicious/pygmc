@@ -37,6 +37,19 @@ Source = "https://github.com/Wikilicious/pygmc"
 Tracker = "https://github.com/Wikilicious/pygmc/issues"
 
 
+[tool.setuptools.packages.find]
+include = ["pygmc", "pygmc.*"]
+
+
+[tool.pytest.ini_options]
+# Keep local hardware checks opt-in, including when tasks.py runs pytest on ".".
+addopts = ["--ignore=validation_tests"]
+
+
+[tool.coverage.report]
+exclude_also = ['^\s*if (typing\.)?TYPE_CHECKING:']
+
+
 [tool.black]
 line-length = 90
 exclude = '''
@@ -53,6 +66,7 @@ exclude = '''
 
 
 [tool.ruff]
+# output-format = "concise"
 # Exclude a variety of commonly ignored directories.
 exclude = [
     ".bzr",

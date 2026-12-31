@@ -11,3 +11,6 @@ docs/_build
 htmlcov
 pygmc.egg-info
 .tox
+
+*ipynb
+*html
