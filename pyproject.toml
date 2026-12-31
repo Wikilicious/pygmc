@@ -46,6 +46,10 @@ include = ["pygmc", "pygmc.*"]
 addopts = ["--ignore=validation_tests"]
 
 
+[tool.coverage.report]
+exclude_also = ['^\s*if (typing\.)?TYPE_CHECKING:']
+
+
 [tool.black]
 line-length = 90
 exclude = '''
@@ -62,6 +66,7 @@ exclude = '''
 
 
 [tool.ruff]
+# output-format = "concise"
 # Exclude a variety of commonly ignored directories.
 exclude = [
     ".bzr",
